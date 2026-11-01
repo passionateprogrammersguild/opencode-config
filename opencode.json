@@ -111,44 +111,6 @@
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
         "baseURL": "http://127.0.0.1:8080/v1"
-      },
-      "models": {
-        "deepseek-r1-distill-qwen-1.5b-q4_k_m": {
-          "name": "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf (local)",
-          "modelID": "deepseek-r1-distill-qwen-1.5b-q4_k_m",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 32768,
-            "output": 8192
-          },
-          "disabled": false
-        },
-        "deepseek-r1-distill-qwen-1.5b-q8_0": {
-          "name": "DeepSeek-R1-Distill-Qwen-1.5B-Q8_0.gguf (local)",
-          "modelID": "deepseek-r1-distill-qwen-1.5b-q8_0",
-          "capabilities": {
-            "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 32768,
-            "output": 8192
-          },
-          "disabled": false
-        }
       }
     },
     "openrouter": {
@@ -262,6 +224,15 @@
         "command": [
           "graphicle",
           "mcp"
+        ]
+      },
+      "llama-swap": {
+        "type": "local",
+        "command": [
+          "uvx",
+          "--with",
+          "mcp<2",
+          "mcp-llama-swap"
         ]
       }
     }
