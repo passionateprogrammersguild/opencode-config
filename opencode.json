@@ -84,9 +84,6 @@
       "effect": "deny"
     }
   ],
-  "skills": [
-    "~/.local/share/opencode/dotnet-skills/plugins/dotnet/skills"
-  ],
   "instructions": [
     "~/.config/opencode/rules/cache-hygiene.md",
     "~/.config/opencode/rules/spec-handoff.md",
@@ -193,40 +190,6 @@
             }
           }
         }
-      }
-    },
-    "typesafe": {
-      "name": "TypeSafe AI",
-      "package": "@opencode/ai/providers/typesafe",
-      "env": [
-        "TYPESAFE_API_KEY"
-      ],
-      "models": {
-        "jev-1.13": {
-          "name": "Jev System One 1.13",
-          "modelID": "typesafe/jev-1.13",
-          "capabilities": {
-            "tools": false,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "structured"
-            ]
-          },
-          "limit": {
-            "context": 128000,
-            "output": 4096
-          }
-        }
-      }
-    },
-    "huggingface": {
-      "env": [
-        "HF_TOKEN"
-      ],
-      "settings": {
-        "apiKey": "{env:HF_TOKEN}"
       }
     }
   },
