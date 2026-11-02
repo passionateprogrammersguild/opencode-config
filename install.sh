@@ -77,10 +77,12 @@ install_config() {
     cli.json
     cli.jsonc
     AGENTS.md
+    FACTORY-STANDARDS.md
     agents
     commands
     skills
     plugins
+    rules
   )
 
   for item in "${items[@]}"; do

@@ -34,10 +34,10 @@ The caller gives you the path to a plan file, normally in `~/.opencode/plan/`, a
 1. Read the plan, including its decisions and ground rules. Treat confirmed decisions as binding.
 2. Read the relevant repo code (read, glob, grep) so every file path, type name, and signature in a spec is real. If something does not exist yet, mark it as "to create".
 3. Split the work into small specs, each independently implementable, with explicit dependencies between them.
-4. Write the files to `~/.opencode/specs/<topic>/`:
-   - `<topic>_overview.md`: scope, spec order, dependency graph, shared rules.
-   - One `<name>.md` per spec.
-   Use lowercase snake_case file names. If the topic directory already exists, read it first and update rather than duplicate.
+4. Write the files to `~/.opencode/specs/draft/<topic>/`:
+- `<topic>_overview.md`: scope, spec order, dependency graph, shared rules.
+- One `<name>.md` per spec.
+Use lowercase snake_case file names. If the topic directory already exists, read it first and update rather than duplicate.
 
 ## Spec layout
 - Title: `# Spec N — <name>`
@@ -51,5 +51,5 @@ The caller gives you the path to a plan file, normally in `~/.opencode/plan/`, a
 ## Rules
 - If the plan is ambiguous, contradictory, or missing a decision needed to write a spec, do not guess. Write nothing for that part and return the open questions.
 - Never print or embed secret values.
-- Write only under `~/.opencode/specs/`.
+- Write only under `~/.opencode/specs/draft/`.
 - Finish with a short summary: files written (paths), spec order, and any open questions.
