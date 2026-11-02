@@ -34,6 +34,7 @@ I am a fan of [devpod](https://devpod.sh).  To test this in a sandbox:
 - Visualize OTEL
     * start collector `otel-front`
     * open browser to `http://localhost:8000`
+- Running tests `npx vitest test`
 
 ## License
 
