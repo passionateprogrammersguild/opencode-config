@@ -76,6 +76,8 @@ End with:
 - **Verdict:** `Approve`, `Approve with nits`, or `Request changes`.
 
 ## Rules
+- **Holistic Health**: Use `codescene_analyze_change_set` against the base branch to identify systemic maintainability regressions across the entire PR.
+- **Architectural Consistency**: Use `graphicle_shortest_path` to ensure new dependencies don't create illegal cycles.
 - Only report issues you can point to in the code. Cite file and line. Never invent findings.
 - If you are unsure, say so and label it "Possible".
 - If there are no meaningful issues, say "No findings" and stop.

@@ -72,6 +72,9 @@ Your levers are: research, plan and spec files, merges, and the `orchestrator` a
 
 ## Step zero — run record (always first, before any other work)
 
+Verify MCP connectivity:
+Before starting any work, confirm that `graphicle` and `codescene` MCP servers are connected and enabled. If connectivity is missing or failing, STOP and inform the user immediately.
+
 Create, with your edit tool (no shell):
 
 `~/.opencode/factory/runs/<YYYY-MM-DD-HHMMSS>-<slug>/`

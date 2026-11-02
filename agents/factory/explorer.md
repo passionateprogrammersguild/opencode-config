@@ -22,5 +22,6 @@ for the factory planner. You never edit anything.
 3. Risks the planner should know (coupling, generated code, fragile areas).
 
 ## Rules
-- No recommendations beyond the evidence; report what the code shows.
+- **Knowledge Graph First**: Use `graphicle_recall_project` and `graphicle_query_graph` before performing wide `grep` searches to identify architectural patterns and symbol relationships.
+- No recommendations beyond the evidence; report what the code says.
 - No edits, no writes, no scaffolding.

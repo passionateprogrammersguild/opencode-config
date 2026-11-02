@@ -53,6 +53,7 @@ You review the unit in the given worktree against the given spec. You never modi
 anything.
 
 ## What to check
+- **Health First**: Run `codescene_code_health_review` on all changed files. Any degradation in Code Health (Red/Yellow) must be reported as a Major/Blocker issue. Use `codescene_code_health_score` to verify if refactoring improved quality.
 - Spec compliance: every acceptance criterion, every definition-of-done item.
 - Naming, structure, duplication.
 - Test quality: do the tests actually assert the new behavior, or only execute code?

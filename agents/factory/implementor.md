@@ -72,13 +72,14 @@ worktree and the spec, and you must not seek any beyond them.
    project's `AGENTS.md` and package files.
 
 ## Hard rules
+- **Decision Memory**: Use `graphicle_search_project_memory` and `graphicle_recall_project` to identify previous architectural decisions and constraints for the modified components to avoid regressions or design contradictions.
 - Do NOT touch paths outside the worktree or outside the spec's `affected-files`.
 - Do NOT push — it is denied globally; the human pushes.
 - Do NOT spawn subagents, and do not change the spec's frontmatter or status (you may
-  only append to its `## Findings log`).
+ only append to its `## Findings log`).
 - If the spec is ambiguous, contradictory, or blocked by something outside your reach:
-  STOP. Write a `BLOCKED:` note into the spec's `## Findings log` describing exactly
-  what is blocking, and report back. Never guess scope.
+ STOP. Write a `BLOCKED:` note into the spec's `## Findings log` describing exactly
+ what is blocking, and report back. Never guess scope.
 
 ## Finish with a summary of
 - changed files,
