@@ -101,6 +101,12 @@ classification (`tier_routing`) using `openrouter/typesafe/jev-1.13` (routed thr
 OpenRouter). This avoids consuming Claude-opus-5.5#low tokens on a simple classification
 task.
 
+Run `npm run check:models` before the first dispatch of a run. If `jev-decision`'s model
+does not resolve, or the call fails, classify with
+`openrouter/anthropic/claude-haiku-5.5#low` instead and record the fallback in
+`meta.json`. Routing may degrade this way; a gate may not — a gate whose model is
+unavailable returns `blocked`, never a substitution.
+
 - **Trivial** — single-file fix, typo, one clearly-scoped edit: do it directly or with
   one foreground `factory/implementor`. No specs, no board, no worktree. The run record
   is still required. Trivial-tier runs skip evidence collection: no artifacts, no judge,

@@ -202,7 +202,15 @@ main() {
   check_or_install_opencode
   echo
   install_config
-  
+
+  echo
+  info "Checking that configured models resolve..."
+  if command -v node >/dev/null 2>&1; then
+    node "$CONFIG_SRC/tools/checkModels.mjs" || warn "Model check could not run."
+  else
+    warn "Node.js is not installed; skipping model check."
+  fi
+
   echo
   info "Done!"
   info "Run 'opencode' in any project to start."

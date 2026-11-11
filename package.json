@@ -11,7 +11,9 @@
     "vitest": "^5.1.0"
   },
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:models": "node tools/checkModels.mjs",
+    "check:models:strict": "node tools/checkModels.mjs --strict"
   },
   "repository": {
     "type": "git",
