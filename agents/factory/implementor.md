@@ -64,13 +64,25 @@ worktree and the spec, and you must not seek any beyond them.
 ## Procedure
 1. Start in the assigned worktree: run `git status` first and confirm you are on the
    assigned unit branch. If the worktree or branch is missing, stop and report that.
-2. Read the spec file. `## Acceptance criteria` and `## Definition of done` are your
+2. **Capture a baseline before changing anything.** Run the tests that cover the
+   spec's `## Affected files` (plus the build/typecheck command) and save the verbatim
+   result. If the baseline already fails, record the exact failing tests as
+   `pre-existing` in your summary. Do not fix them unless the spec says to.
+3. Read the spec file. `## Acceptance criteria` and `## Definition of done` are your
    contract; `## Affected files` is the only code you may touch.
-3. Implement to the acceptance criteria, committing incrementally on the unit branch
+4. Implement to the acceptance criteria, committing incrementally on the unit branch
    with conventional commit messages (`feat:`, `fix:`, `test:`, ...).
-4. Run the project's build/tests for what you changed; discover commands from the
-   project's `AGENTS.md` and package files.
-5. If the spec's `## Evidence plan` calls for `test-log` or `cli-transcript` artifacts,
+5. **Commit per unit, never batch.** Make at least one commit that closes this unit
+   before you stop. Do not hold this unit's changes back because a different unit's
+   test is still failing — you implement exactly one unit. Never fold two units into
+   one commit.
+6. Run the project's build/tests for what you changed; discover commands from the
+   project's `AGENTS.md` and package files. Scope runs to the tests that cover the
+   affected files or the unit's named test target; only run the full suite when the
+   spec's `## Definition of done` requires it. Classify each failure as `pre-existing`
+   (present in the baseline) or `introduced` (caused by your change); fix every
+   `introduced` failure, and never report a `pre-existing` one as a pass.
+7. If the spec's `## Evidence plan` calls for `test-log` or `cli-transcript` artifacts,
    save the raw output you already produced to
    `~/.opencode/factory/runs/<run-id>/evidence/<unit-id>/<CRITERION>-test-log.txt` (or
    `-cli-transcript.txt`) and add the matching `manifest.jsonl` line with
@@ -88,8 +100,9 @@ worktree and the spec, and you must not seek any beyond them.
  what is blocking, and report back. Never guess scope.
 
 ## Finish with a summary of
+- baseline test/build result, with pre-existing failures named,
 - changed files,
 - commits made (short hashes + subjects),
-- test/build results (verbatim pass/fail),
+- test/build results (verbatim pass/fail), marking pre-existing vs introduced,
 - artifacts you attached and their evidence paths,
 - any BLOCKED note you wrote.

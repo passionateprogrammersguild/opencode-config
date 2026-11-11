@@ -68,3 +68,7 @@ Never call a criterion met yourself. The judge is the only agent that may.
 - Run `rules/swarm-conventions` for the full state transition rules.
 - If `specs/active/**/*.md` already contains files, do not dispatch a new swarm agent — wait and poll again.
 - Keep a `specs/BOARD.md` updated with a summary table of all specs and their states.
+- If a spawn is refused (subagent depth, permissions, unavailable model), stop and
+  report the unit `blocked` naming the refused spawn. Never dispatch `factory/implementor`
+  or another leaf agent directly, and never skip `evidence-collector` or
+  `evaluator-evidence` to keep the run moving.

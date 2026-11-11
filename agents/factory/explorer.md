@@ -1,7 +1,7 @@
 ---
 description: Read-only codebase researcher. Returns a compact briefing for the factory planner.
 mode: subagent
-model: openrouter/z-ai/glm-5.3-flash-free
+model: openrouter/z-ai/glm-5.3-flash
 steps: 10
 color: "#74c7ec"
 permissions:

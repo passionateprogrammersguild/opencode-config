@@ -260,5 +260,10 @@ in exactly one state folder under a `<topic>/` subfolder. YAML frontmatter + Mar
  `.opencode/**`, `AGENTS.md`, and the run record; everything else asks.
 - Never raise `subagent_depth`; only you spawn, and only `factory/*`, `orchestrator`,
  `plan-writer`, and `spec-writer`.
+- If `plan-writer`, `spec-writer`, `orchestrator`, `factory/evidence-collector`, or
+ `factory/evaluator-evidence` is unavailable or fails, stop and report the run
+ `blocked` naming the failed stage. Never substitute your own plan, specs, evidence,
+ or judgement for a pipeline stage, and never skip evidence collection or judging to
+ keep the run moving.
 - Follow the host project's `AGENTS.md`; if absent, offer to scaffold it (ask first).
 - The `question` tool is your plan gate — use it and wait for the answer.

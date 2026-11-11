@@ -91,7 +91,7 @@ The orchestrator gives you an absolute spec path (e.g.,
 5. **Fix.** Address any issues found.
 6. **Verify.** Run the project's build and tests. If they fail, fix and retry. Cap fix cycles at 3.
 7. **Evidence.** The spec's `## Evidence plan` names the artifact per acceptance
-   criterion. You produce it — no separate collector runs on this path:
+   criterion. Capture what you can with the tools you already have:
    - `test-log` / `cli-transcript` → save the raw output you already have as
      `~/.opencode/factory/runs/<run-id>/evidence/<unit-id>/<CRITERION>-test-log.txt`
      (or `-cli-transcript.txt`).
@@ -101,6 +101,11 @@ The orchestrator gives you an absolute spec path (e.g.,
      screenshot only when the criterion is about what a human sees; copy out of staging.
    Then write `INDEX.md` and `manifest.jsonl` per `rules/evidence.md`, all verdicts
    `unjudged`. Never write evidence inside the worktree — it is deleted on merge.
+   Anything in the evidence plan you cannot capture is not a reason to pass: leave the
+   criterion out of `INDEX.md` and name the gap in your report. The orchestrator's
+   evidence gate spawns `factory/evidence-collector` for whatever you did not capture
+   and `factory/evaluator-evidence` to judge the result; no criterion is `met` until
+   that judge says so.
 8. **Report.** Return a structured summary:
    - `result`: `done` | `blocked` | `failed`
    - `changed_files`: list of paths modified

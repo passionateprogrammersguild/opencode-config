@@ -32,6 +32,16 @@
       "effect": "ask"
     },
     {
+      "action": "external_directory",
+      "resource": "~/.opencode/plan/**",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "~/.opencode/specs/**",
+      "effect": "allow"
+    },
+    {
       "action": "shell",
       "resource": "*",
       "effect": "ask"
@@ -120,11 +130,14 @@
     "FACTORY-STANDARDS.md"
   ],
   "experimental": {
-    "todo": true
+    "todo": true,
+    "subagent_depth": 2
   },
   "watcher": {
     "ignore": [
-      ".opencode/worktrees/**"
+      ".opencode/worktrees/**",
+      "**/*.tmp.*",
+      "**/*.old.*"
     ]
   },
   "warming": {

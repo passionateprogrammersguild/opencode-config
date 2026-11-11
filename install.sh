@@ -65,10 +65,43 @@ Try opening a new terminal and re-running this script."
 # ---------------------------------------------------------------------------
 # 2. Install / update config
 # ---------------------------------------------------------------------------
+
+# Write to a temp sibling and rename, so the opencode watcher never observes a
+# half-written file or a directory mid-sync.
+atomic_copy_file() {
+  local src="$1" dst="$2"
+  local tmp="${dst}.tmp.$$"
+  mkdir -p "$(dirname "$dst")"
+  rm -f "$tmp"
+  cp -a "$src" "$tmp"
+  mv -f "$tmp" "$dst"
+}
+
+atomic_sync_dir() {
+  local src="$1" dst="$2"
+  local tmp="${dst}.tmp.$$"
+  local old="${dst}.old.$$"
+
+  rm -rf "$tmp" "$old"
+  mkdir -p "$tmp"
+  if command -v rsync >/dev/null 2>&1; then
+    rsync -a --delete "$src/" "$tmp/"
+  else
+    cp -a "$src/." "$tmp/"
+  fi
+
+  if [[ -e "$dst" ]]; then
+    mv "$dst" "$old"
+  fi
+  mv "$tmp" "$dst"
+  rm -rf "$old"
+}
+
 install_config() {
   info "Installing config into $CONFIG_DST"
 
   mkdir -p "$CONFIG_DST"
+  trap 'rm -rf "$CONFIG_DST"/*.tmp.$$ "$CONFIG_DST"/*.old.$$ 2>/dev/null || true' EXIT
 
   # Files / dirs we want to copy from the repo
   local items=(
@@ -92,16 +125,10 @@ install_config() {
 
     if [[ -e "$src" ]]; then
       if [[ -d "$src" ]]; then
-        # Directory: merge (rsync is nice if available)
-        if command -v rsync >/dev/null 2>&1; then
-          rsync -a --delete "$src/" "$dst/"
-        else
-          rm -rf "$dst"
-          cp -a "$src" "$dst"
-        fi
+        atomic_sync_dir "$src" "$dst"
         info "  → $item/ (directory)"
       else
-        cp -a "$src" "$dst"
+        atomic_copy_file "$src" "$dst"
         info "  → $item"
       fi
     fi

@@ -21,7 +21,7 @@ permissions:
     resource: "**/.env*"
     effect: deny
   - action: edit
-    resource: "/Users/mmann2943/.opencode/specs/**"
+    resource: "~/.opencode/specs/**"
     effect: allow
 ---
 
