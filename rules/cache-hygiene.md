@@ -29,7 +29,7 @@ possible.
    session. They do not preserve a cache and re-bill the full context on every
    request.
 
-6. **JEV System One is cache-stable.** `openrouter/typesafe/jev-1.13` (routed through
+6. **JEV System One is cache-stable.** `openrouter/typesafe/jev-latest` (routed through
    OpenRouter) uses structured outputs (not autoregressive strings) and can be used for
    decision-routing without invalidating the conversation cache, because it operates as a
    statistical classifier rather than a context-writing LLM. Use it for tier routing,

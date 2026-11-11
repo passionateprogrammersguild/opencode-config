@@ -278,7 +278,7 @@ describe('agent frontmatter', () => {
 
 describe('model allowlist', () => {
   it('includes models declared by configured providers', () => {
-    expect(providerModels(config)).toContain('openrouter/typesafe/jev-1.13');
+    expect(providerModels(config)).toContain('openrouter/typesafe/jev-latest');
   });
 
   it('includes models used by built-in agents', () => {

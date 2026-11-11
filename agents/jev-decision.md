@@ -1,7 +1,7 @@
 ---
 description: JEV System One decision helper — fast, structured decisions for factory routing, quality gates, and classification.
 mode: subagent
-model: openrouter/typesafe/jev-1.13
+model: openrouter/typesafe/jev-latest
 steps: 5
 color: "#a6e3a1"
 permissions:

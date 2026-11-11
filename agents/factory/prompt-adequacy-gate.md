@@ -1,7 +1,7 @@
 ---
 description: Gate that evaluates whether a plan's intent contract and units carry enough acceptance criteria for the evidence collector to produce confirmable evidence. Blocks the spec pipeline on insufficiency and routes to a user information-gathering loop.
 mode: subagent
-model: openrouter/anthropic/claude-sonnet-5.5#medium
+model: openrouter/typesafe/jev-latest
 steps: 5
 color: "#f38ba8"
 permissions:

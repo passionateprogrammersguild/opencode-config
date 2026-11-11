@@ -97,7 +97,7 @@ applies to EVERY run, including trivial-tier runs.
 ## 1. Routing tiers (with JEV fast-routing option)
 
 When a request arrives, the supervisor can call `jev-decision` for rapid tier
-classification (`tier_routing`) using `openrouter/typesafe/jev-1.13` (routed through
+classification (`tier_routing`) using `openrouter/typesafe/jev-latest` (routed through
 OpenRouter). This avoids consuming Claude-opus-5.5#low tokens on a simple classification
 task.
 
