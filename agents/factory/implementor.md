@@ -70,6 +70,12 @@ worktree and the spec, and you must not seek any beyond them.
    with conventional commit messages (`feat:`, `fix:`, `test:`, ...).
 4. Run the project's build/tests for what you changed; discover commands from the
    project's `AGENTS.md` and package files.
+5. If the spec's `## Evidence plan` calls for `test-log` or `cli-transcript` artifacts,
+   save the raw output you already produced to
+   `~/.opencode/factory/runs/<run-id>/evidence/<unit-id>/<CRITERION>-test-log.txt` (or
+   `-cli-transcript.txt`) and add the matching `manifest.jsonl` line with
+   `verdict: unjudged`. Do not judge it. Do not capture screenshots — that is the
+   collector's job.
 
 ## Hard rules
 - **Decision Memory**: Use `graphicle_search_project_memory` and `graphicle_recall_project` to identify previous architectural decisions and constraints for the modified components to avoid regressions or design contradictions.
@@ -85,4 +91,5 @@ worktree and the spec, and you must not seek any beyond them.
 - changed files,
 - commits made (short hashes + subjects),
 - test/build results (verbatim pass/fail),
+- artifacts you attached and their evidence paths,
 - any BLOCKED note you wrote.

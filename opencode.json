@@ -17,6 +17,16 @@
   ],
   "permissions": [
     {
+      "action": "read",
+      "resource": "**/.env*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "~/.ssh/*",
+      "effect": "deny"
+    },
+    {
       "action": "external_directory",
       "resource": "*",
       "effect": "ask"
@@ -43,6 +53,16 @@
     },
     {
       "action": "shell",
+      "resource": "dotnet build *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "dotnet test *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
       "resource": "git push *",
       "effect": "deny"
     },
@@ -59,6 +79,16 @@
     {
       "action": "shell",
       "resource": "wget *",
+      "effect": "deny"
+    },
+    {
+      "action": "playwright_*",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "shellwright_*",
+      "resource": "*",
       "effect": "deny"
     },
     {
@@ -163,7 +193,7 @@
       "description": "Task execution agent"
     },
     "plan": {
-      "model": "openrouter/anthropic/claude-haiku-5.5#low",
+      "model": "openrouter/anthropic/claude-sonnet-5.5#medium",
       "steps": 20,
       "color": "#b4befe",
       "description": "Reasoning/planning agent",
@@ -234,6 +264,27 @@
           "mcp<2",
           "mcp-llama-swap"
         ]
+      },
+      "shellwright": {
+        "command": "npx",
+        "args": [
+          "-y",
+          "@dwmkerr/shellwright"
+        ],
+        "environment": {
+          "TEMP_DIR": "~/.opencode/factory/.staging/shellwright"
+        }
+      },
+      "playwright": {
+        "command": "npx",
+        "args": [
+          "@playwright/mcp@latest",
+          "--output-dir",
+          "~/.opencode/factory/.staging/playwright"
+        ],
+        "environment": {
+          "PLAYWRIGHT_MCP_OUTPUT_DIR": "~/.opencode/factory/.staging/playwright"
+        }
       }
     }
   }

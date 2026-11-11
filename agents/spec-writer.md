@@ -46,6 +46,10 @@ Use lowercase snake_case file names. If the topic directory already exists, read
 - **Files to create / modify:** table of path and contents
 - Detailed sections: models, signatures, behavior, error messages, edge cases
 - **Tests:** files, cases, and what each asserts
+- **Evidence plan:** one line per acceptance criterion — `AC1 | test-log | cargo test
+  ratelimit::` — naming the cheapest artifact that would falsify the claim, using the
+  kinds from `rules/evidence.md`. Use `none` only with a one-line justification. Never
+  plan a screenshot for something a test or exit code already proves.
 - **Done when:** verifiable acceptance criteria (build, test, format commands as given by the plan or AGENTS.md)
 
 ## Rules

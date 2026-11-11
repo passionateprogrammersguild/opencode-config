@@ -15,7 +15,7 @@ draft ──→ open ──→ active ──→ done
 |------------|--------|-----|
 | `draft` → `open` | Spec is ready for work | plan-writer, spec-writer, or factory |
 | `open` → `active` | Agent claims the spec | orchestrator |
-| `active` → `done` | Implementation + review + verify all pass | orchestrator |
+| `active` → `done` | Implementation + review + verify + **evidence verdict pass** | orchestrator |
 | `active` → `blocked` | Work cannot continue | swarm-agent or orchestrator |
 | `blocked` → `open` | Blocking issue resolved | orchestrator or user |
 | `active` → `open` | Review/verify rejects; needs rework | orchestrator |
@@ -78,3 +78,17 @@ When a spec is blocked, append to its `## Findings log`:
 ```
 
 Keep BOARD.md updated on every state change.
+
+## Evidence
+
+A unit's evidence lives outside the spec tree, in the run record:
+
+```
+~/.opencode/factory/runs/<run-id>/evidence/<unit-id>/
+├── INDEX.md            # criterion → artifact → verdict table
+├── manifest.jsonl      # append-only artifact records
+└── <CRITERION>-<kind>.<ext>
+```
+
+`active → done` requires `factory/evaluator-evidence` to return `VERDICT: pass`.
+See `rules/evidence.md` for the artifact kinds and the minimality rules.

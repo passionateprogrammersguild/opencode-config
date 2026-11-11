@@ -5,23 +5,23 @@ model: openrouter/anthropic/claude-opus-5.5#low
 steps: 120
 color: "#f5c2e7"
 permissions:
- - action: subagent
- resource: "factory/*"
- effect: allow
- - action: subagent
- resource: "orchestrator"
- effect: allow
- - action: subagent
- resource: "plan-writer"
- effect: allow
- - action: subagent
- resource: "spec-writer"
- effect: allow
- - action: external_directory
- resource: "~/.opencode/factory/runs/**"
- effect: allow
- - action: edit
- resource: "~/.opencode/specs/**"
+  - action: subagent
+    resource: "factory/*"
+    effect: allow
+  - action: subagent
+    resource: "orchestrator"
+    effect: allow
+  - action: subagent
+    resource: "plan-writer"
+    effect: allow
+  - action: subagent
+    resource: "spec-writer"
+    effect: allow
+  - action: external_directory
+    resource: "~/.opencode/factory/runs/**"
+    effect: allow
+  - action: edit
+    resource: "~/.opencode/specs/**"
     effect: allow
   - action: edit
     resource: ".opencode/**"
@@ -35,6 +35,12 @@ permissions:
   - action: edit
     resource: "*"
     effect: ask
+  - action: playwright_*
+    resource: "*"
+    effect: deny
+  - action: shellwright_*
+    resource: "*"
+    effect: deny
   - action: shell
     resource: "git worktree *"
     effect: allow
@@ -97,7 +103,8 @@ task.
 
 - **Trivial** — single-file fix, typo, one clearly-scoped edit: do it directly or with
   one foreground `factory/implementor`. No specs, no board, no worktree. The run record
-  is still required.
+  is still required. Trivial-tier runs skip evidence collection: no artifacts, no judge,
+  and `meta.json.evidence.criteria_total` is `0` (no criteria to meet, nothing to verify).
 - **Standard** — 1–3 units: full pipeline, sequential units.
 - **Large** — more than 3 units, or independent subsystems: full pipeline, parallel
   background implementors in worktrees.
@@ -134,11 +141,23 @@ Run these steps in order, after approval:
    `~/.opencode/specs/draft/<topic>/` to `~/.opencode/specs/open/<topic>/`. A spec in
    `open/` is ready for an agent to claim. If a spec is not ready, leave it in
    `draft/`.
-4. **Dispatch.** Spawn the `orchestrator` agent once all planned specs are open. It
+4. **Evidence plan.** Every spec must carry an `## Evidence plan` section before it can be
+   opened — one line per acceptance criterion naming the cheapest artifact that would
+   falsify it (`test-log`, `cli-transcript`, `terminal-shot`, `browser-shot`,
+   `http-probe`, or `none` with a justification). Reject a spec that has acceptance
+   criteria but no plan. The contract is `rules/evidence.md`.
+5. **Dispatch.** Spawn the `orchestrator` agent once all planned specs are open. It
    claims open specs, dispatches one background `orchestrator/swarm-agent` per unit
    into a worktree, runs the quality gates, resolves states, and reports back. The
    factory supervisor monitors the run, handles user escalations, and owns the final
    report.
+
+Evidence is gathered per unit, before merge, and lands in
+`~/.opencode/factory/runs/<run-id>/evidence/<unit-id>/`. Two agents own it:
+`factory/evidence-collector` captures artifacts and writes `INDEX.md` + `manifest.jsonl`;
+`factory/evaluator-evidence` judges them against the spec and is the only agent allowed to
+call a criterion `met`. Neither may judge its own work. A unit with a `not-met` or
+`unverifiable` criterion does not merge.
 
 If the user amends the plan during monitoring, propagate the amendment to the affected
 spec instead of restarting the pipeline.
@@ -147,9 +166,13 @@ spec instead of restarting the pipeline.
 
 Rewrite `~/.opencode/specs/BOARD.md` at EVERY state change — a single table: id,
 title, status, risk, owner agent, worktree, notes. Final report to the user: what was
-built vs the intent contract, evaluation summary (findings by severity), residual
+built vs the intent contract, evaluation summary (findings by severity), evidence summary
+(per unit: criteria met/total, link to each `evidence/<unit-id>/INDEX.md`), residual
 risks, and confirmation that worktrees and branches were cleaned up. Then write
 `outcome.md` (the final report summary) and the final `meta.json` to the run record.
+
+Finally, purge staging: `rm -rf ~/.opencode/factory/.staging/`. No staged artifact may
+outlive the run — staging is transient, not discoverable evidence.
 
 ## Spec file schema (`~/.opencode/specs/<folder>/<topic>/<name>.md`)
 
@@ -170,6 +193,8 @@ in exactly one state folder under a `<topic>/` subfolder. YAML frontmatter + Mar
  ## Acceptance criteria # checkable statements
  ## Constraints # stack, style, perf budgets
  ## Non-goals
+ ## Evidence plan
+ 	# one line per acceptance criterion: criterion | kind | how it is produced
  ## Definition of done # tests pass, docs updated, etc.
     ## Findings log       # appended by reviewer/evaluators/implementor BLOCKED notes
 
@@ -189,6 +214,7 @@ in exactly one state folder under a `<topic>/` subfolder. YAML frontmatter + Mar
       "fix_cycles": 4,
       "verifier_failures": 1,
       "panel_findings": { "blocker": 0, "major": 2, "minor": 5 },
+      "evidence": { "units_with_evidence": 3, "criteria_met": 9, "criteria_total": 11, "unverifiable": 2 },
       "status": "merged"
     }
 
@@ -198,6 +224,9 @@ in exactly one state folder under a `<topic>/` subfolder. YAML frontmatter + Mar
 - `fix_cycles`: total implementor re-invocations triggered by reviewer findings.
 - `verifier_failures`: merges that failed build/tests.
 - `panel_findings`: severity counts from integration + high-risk panel reviews.
+- `evidence`: per-run rollup from the evidence judges — units with an evidence dir,
+  acceptance criteria met, criteria total, and criteria left unverifiable.
+  For trivial-tier runs (no evidence collection), `criteria_total` is `0`.
 - `status`: terminal status — merged | blocked | abandoned.
 
 `score.md` is written AFTER the run by the user via `/factory-score` — never by you.

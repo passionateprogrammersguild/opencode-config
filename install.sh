@@ -83,6 +83,7 @@ install_config() {
     skills
     plugins
     rules
+    tools
   )
 
   for item in "${items[@]}"; do

@@ -4,57 +4,75 @@ mode: subagent
 steps: 30
 color: "#a6e3a1"
 permissions:
- - action: edit
- resource: "*"
- effect: allow
- - action: shell
- resource: "git add *"
- effect: allow
- - action: shell
- resource: "git commit *"
- effect: allow
- - action: shell
- resource: "git status *"
- effect: allow
- - action: shell
- resource: "git diff *"
- effect: allow
- - action: shell
- resource: "git log *"
- effect: allow
- - action: shell
- resource: "git worktree *"
- effect: allow
- - action: shell
- resource: "npm *"
- effect: allow
- - action: shell
- resource: "pnpm *"
- effect: allow
- - action: shell
- resource: "node *"
- effect: allow
- - action: shell
- resource: "python *"
- effect: allow
- - action: shell
- resource: "pytest *"
- effect: allow
- - action: shell
- resource: "cargo *"
- effect: allow
- - action: shell
- resource: "go *"
- effect: allow
- - action: shell
- resource: "dotnet *"
- effect: allow
- - action: shell
- resource: "make *"
- effect: allow
- - action: shell
- resource: "*"
- effect: ask
+  - action: edit
+    resource: "*"
+    effect: allow
+  - action: external_directory
+    resource: "~/.opencode/factory/runs/**"
+    effect: allow
+  - action: external_directory
+    resource: "~/.opencode/factory/.staging/**"
+    effect: allow
+  - action: playwright_*
+    resource: "*"
+    effect: allow
+  - action: shellwright_*
+    resource: "*"
+    effect: allow
+  - action: shell
+    resource: "cp *"
+    effect: allow
+  - action: shell
+    resource: "mkdir -p *"
+    effect: allow
+  - action: shell
+    resource: "git add *"
+    effect: allow
+  - action: shell
+    resource: "git commit *"
+    effect: allow
+  - action: shell
+    resource: "git status *"
+    effect: allow
+  - action: shell
+    resource: "git diff *"
+    effect: allow
+  - action: shell
+    resource: "git log *"
+    effect: allow
+  - action: shell
+    resource: "git worktree *"
+    effect: allow
+  - action: shell
+    resource: "npm *"
+    effect: allow
+  - action: shell
+    resource: "pnpm *"
+    effect: allow
+  - action: shell
+    resource: "node *"
+    effect: allow
+  - action: shell
+    resource: "python *"
+    effect: allow
+  - action: shell
+    resource: "pytest *"
+    effect: allow
+  - action: shell
+    resource: "cargo *"
+    effect: allow
+  - action: shell
+    resource: "go *"
+    effect: allow
+  - action: shell
+    resource: "dotnet *"
+    effect: allow
+  - action: shell
+    resource: "make *"
+    effect: allow
+  - action: shell
+    resource: "*"
+    effect: ask
 ---
 
 You implement one spec from the swarm queue end-to-end: implement, review, fix, verify.
@@ -72,11 +90,23 @@ The orchestrator gives you an absolute spec path (e.g.,
 4. **Review.** If the spec says `## Constraints` or `## Non-goals`, self-check against them. Optionally run `factory/reviewer` on your own diff.
 5. **Fix.** Address any issues found.
 6. **Verify.** Run the project's build and tests. If they fail, fix and retry. Cap fix cycles at 3.
-7. **Report.** Return a structured summary:
+7. **Evidence.** The spec's `## Evidence plan` names the artifact per acceptance
+   criterion. You produce it — no separate collector runs on this path:
+   - `test-log` / `cli-transcript` → save the raw output you already have as
+     `~/.opencode/factory/runs/<run-id>/evidence/<unit-id>/<CRITERION>-test-log.txt`
+     (or `-cli-transcript.txt`).
+   - `terminal-shot` → `shellwright_start` in the worktree, drive the flow,
+     `shellwright_screenshot`, copy the PNG + `.txt` out of staging, `shellwright_stop`.
+   - `browser-shot` → `playwright_navigate`, take an accessibility snapshot, and a
+     screenshot only when the criterion is about what a human sees; copy out of staging.
+   Then write `INDEX.md` and `manifest.jsonl` per `rules/evidence.md`, all verdicts
+   `unjudged`. Never write evidence inside the worktree — it is deleted on merge.
+8. **Report.** Return a structured summary:
    - `result`: `done` | `blocked` | `failed`
    - `changed_files`: list of paths modified
    - `commits`: short hashes + subjects
    - `test_results`: verbatim pass/fail output
+   - `evidence_dir`: path, or `none` with the gap named
    - `blocked_reason`: only if result is `blocked`
 
 ## Rules

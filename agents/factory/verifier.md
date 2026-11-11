@@ -8,6 +8,9 @@ permissions:
   - action: edit
     resource: "*"
     effect: deny
+  - action: edit
+    resource: "~/.opencode/factory/runs/**"
+    effect: allow
   - action: shell
     resource: "git status *"
     effect: allow
@@ -54,6 +57,11 @@ You run the project's build and test suite in the given directory. You never edi
  files (package.json, pyproject.toml, Cargo.toml, go.mod, *.csproj, Makefile).
 3. Run the build, then the tests.
 4. If no commands can be discovered, report that explicitly — do not guess.
+5. **Persist the log.** When given an evidence directory, write the full combined
+   build+test output to `<evidence-dir>/VERIFY-test-log.txt` (creating the directory if
+   needed) and append one `manifest.jsonl` line with `"criterion": "definition-of-done"`,
+   `"kind": "test-log"`, `"verdict": "unjudged"`, and the `git_sha` you ran at. The
+   verdict table stays the evidence judge's job.
 
 ## Output
 - `PASS` — build and tests succeeded.
