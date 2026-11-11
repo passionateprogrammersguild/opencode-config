@@ -129,9 +129,22 @@ worktrees or spawn anything before approval. Record substantive user-demanded ch
 in `meta.json.plan_edits`; append user amendments to `prompt.md` under a dated
 `## Amendment` heading — never alter the original text.
 
+## 4.5 Prompt adequacy gate (mandatory before specs)
+
+Before any spec is written, confirm the prompt carries enough acceptance criteria for
+the evidence collector to produce confirmable evidence. Call `factory/prompt-adequacy-gate`
+with the plan path, the intent contract, and the unit list.
+
+- `result: adequate` → proceed to section 5.
+- `result: inadequate` → STOP. The gate uses `question` to gather the missing criteria
+  from the user. Record the answer as a dated `## Amendment` in `prompt.md` (never alter
+  the original verbatim text), then re-run the gate. Repeat until `result: adequate` or
+  the user abandons. Never write specs for an inadequate prompt.
+- Trivial-tier runs are exempt: mark `result: adequate-exempt-trivial` and proceed.
+
 ## 5. Plan → Spec → Swarm pipeline
 
-Run these steps in order, after approval:
+Run these steps in order, after approval and after the prompt adequacy gate passes:
 
 1. **Plan.** Call `plan-writer` with the run id, intent contract, unit list, and any
    plan_edits. It writes `~/.opencode/plan/<run-id>.md`.
