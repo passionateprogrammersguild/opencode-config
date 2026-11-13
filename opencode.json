@@ -72,6 +72,21 @@
       "effect": "allow"
     },
     {
+      "action": "edit",
+      "resource": "~/.opencode/plan/**",
+      "effect": "allow"
+    },
+    {
+      "action": "edit",
+      "resource": "~/.local/share/opencode/worktree/**",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "~/.local/share/opencode/worktree/**",
+      "effect": "allow"
+    },
+    {
       "action": "shell",
       "resource": "git push *",
       "effect": "deny"
@@ -110,6 +125,21 @@
       "action": "websearch",
       "resource": "*",
       "effect": "deny"
+    },
+    {
+      "action": "webfetch",
+      "resource": "https://www.greptile.com/docs/*",
+      "effect": "allow"
+    },
+    {
+      "action": "webfetch",
+      "resource": "https://openrouter.ai/*",
+      "effect": "allow"
+    },
+    {
+      "action": "webfetch",
+      "resource": "https://docs.typesafe.ai/*",
+      "effect": "allow"
     }
   ],
   "policies": [
@@ -163,33 +193,11 @@
         "OPENROUTER_API_KEY"
       ],
       "models": {
-        "anthropic/claude-haiku-5.5": {
-          "body": {
-            "provider": {
-              "order": [
-                "parasail",
-                "deepinfra"
-              ],
-              "allow_fallbacks": false
-            }
-          }
-        },
         "anthropic/claude-opus-5.5": {
           "body": {
             "provider": {
               "order": [
                 "anthropic"
-              ],
-              "allow_fallbacks": false
-            }
-          }
-        },
-        "typesafe/jev-latest": {
-          "name": "Jev System One (latest, via OpenRouter)",
-          "body": {
-            "provider": {
-              "order": [
-                "typesafe"
               ],
               "allow_fallbacks": false
             }

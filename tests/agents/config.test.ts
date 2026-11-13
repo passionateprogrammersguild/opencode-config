@@ -278,7 +278,24 @@ describe('agent frontmatter', () => {
 
 describe('model allowlist', () => {
   it('includes models declared by configured providers', () => {
-    expect(providerModels(config)).toContain('openrouter/typesafe/jev-latest');
+    expect(providerModels(config)).toContain('openrouter/anthropic/claude-opus-5.5');
+  });
+
+  // A provider entry carries routing constraints (e.g. no fallbacks). Declaring a
+  // model without one is a lie the config does not need: the catalog already
+  // allowlists it, and an empty `body` suggests a binding that is not there.
+  it('declares only models that carry provider-specific routing', () => {
+    const openrouter = config.providers?.openrouter?.models ?? {};
+    for (const [model, settings] of Object.entries(openrouter)) {
+      expect(Object.keys(isMapping(settings) ? settings : {}), model).not.toEqual([]);
+    }
+  });
+
+  it('never assigns a decisions model to an agent', () => {
+    const decisionModels = /^openrouter\/(?:~)?typesafe\//;
+    const assigned = [...builtinAgentModels(config), ...agents.flatMap((a) =>
+      typeof a.frontmatter.model === 'string' ? [stripVariant(a.frontmatter.model)] : [])];
+    expect(assigned.filter((model) => decisionModels.test(model))).toEqual([]);
   });
 
   it('includes models used by built-in agents', () => {

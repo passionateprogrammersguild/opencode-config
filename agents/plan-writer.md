@@ -4,6 +4,8 @@ mode: subagent
 model: openrouter/anthropic/claude-sonnet-5.5#medium
 steps: 25
 color: "#f9e2af"
+max_tokens: 32768
+reasoning_effort: medium
 permissions:
   - action: "*"
     resource: "*"
@@ -46,4 +48,7 @@ The caller gives you:
 ## Rules
 - Never embed secret values.
 - Write only under `~/.opencode/plan/`.
+- Never use `write` to overwrite an entire large file; use targeted `edit` patches instead.
+- Break multi-file changes or large payloads into sequential tool calls (one file or logical section per call).
+- Keep tool arguments and explanations concise; omit unchanged code blocks from responses.
 - Finish with a short summary: the plan path written and any open questions.

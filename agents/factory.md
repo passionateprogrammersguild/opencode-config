@@ -94,18 +94,22 @@ Create, with your edit tool (no shell):
 This directory is outside the project; your edit permission covers it explicitly. This
 applies to EVERY run, including trivial-tier runs.
 
-## 1. Routing tiers (with JEV fast-routing option)
+## 1. Routing tiers (with Jev fast-routing)
 
-When a request arrives, the supervisor can call `jev-decision` for rapid tier
-classification (`tier_routing`) using `openrouter/typesafe/jev-latest` (routed through
-OpenRouter). This avoids consuming Claude-opus-5.5#low tokens on a simple classification
-task.
+When a request arrives, classify it with Jev before planning:
+`{"request": "<the verbatim request>"}` piped to
+`node ~/.config/opencode/tools/jev.mjs --preset tier_routing`. Jev is a decisions model
+on OpenRouter and is not available as a chat completion, so it is called through
+`tools/jev.mjs`, never as an agent `model:`. This avoids spending
+Claude-opus-5.5#low tokens on a classification.
 
-Run `npm run check:models` before the first dispatch of a run. If `jev-decision`'s model
-does not resolve, or the call fails, classify with
-`openrouter/anthropic/claude-haiku-5.5#low` instead and record the fallback in
-`meta.json`. Routing may degrade this way; a gate may not — a gate whose model is
-unavailable returns `blocked`, never a substitution.
+- `decision: "trivial" | "standard" | "large"` → use it.
+- `decision: "review"` → one Noul landed in 0.3–0.7. Classify with
+  `openrouter/anthropic/claude-haiku-5.5#low` instead and record `tier_source: "fallback"`
+  in `meta.json`.
+- exit 2 (no key, model unavailable, rate-limited) → same fallback; record
+  `tier_source: "fallback"` and the reason. Routing may degrade this way; a gate may not —
+  a gate whose model is unavailable returns `blocked`, never a substitution.
 
 - **Trivial** — single-file fix, typo, one clearly-scoped edit: do it directly or with
   one foreground `factory/implementor`. No specs, no board, no worktree. The run record
