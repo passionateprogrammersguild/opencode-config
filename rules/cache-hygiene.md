@@ -29,9 +29,8 @@ possible.
    session. They do not preserve a cache and re-bill the full context on every
    request.
 
-6. **JEV System One is cache-stable.** `openrouter/typesafe/jev-latest` (routed through
-   OpenRouter) uses structured outputs (not autoregressive strings) and can be used for
-   decision-routing without invalidating the conversation cache, because it operates as a
-   statistical classifier rather than a context-writing LLM. Use it for tier routing,
-   quality gates, and independence checks without switching back to string-generation
-   agents.
+6. **Jev is cache-stable, but it is not an agent model.** Jev is a decisions model on
+   OpenRouter: it has no chat completion surface and cannot be an agent `model:`. Call it
+   through `node ~/.config/opencode/tools/jev.mjs` (one request, typed answers, no
+   conversation context), so it never writes to or invalidates the prompt cache. Use it for tier routing, quality
+   gates, and independence checks without switching models.
