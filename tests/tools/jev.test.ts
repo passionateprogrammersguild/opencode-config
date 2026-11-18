@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { decide, presets, read, noulConfidence, explain } from '../../tools/jev.mjs';
-
+import { decide, presets, read, noulConfidence, explain, reviewWeights, REVIEW_DIMENSIONS } from '../../tools/jev.mjs';
 const noul = (p) => ({ type: 'noul', noul: p });
 
 describe('presets', () => {
@@ -226,6 +225,187 @@ describe('risk_score', () => {
       p: 1.0,
       confidence: 0.9,
     });
+  });
+});
+
+describe('review_panel', () => {
+  const score = (value, confidence = 1) => ({ type: 'score', score: value, confidence });
+  const clean = {
+    spec_compliance: score(0),
+    code_health: score(0),
+    security: score(0),
+    performance: score(0),
+  };
+
+  it('asks four Scores in one request', () => {
+    const { questions } = presets.review_panel({ risk: 'normal' });
+    expect(Object.keys(questions)).toEqual([
+      'spec_compliance',
+      'code_health',
+      'security',
+      'performance',
+    ]);
+    expect(questions.spec_compliance.type).toBe('score');
+  });
+
+  it('reads a clean panel as accept', () => {
+    expect(decide('review_panel', clean, { risk: 'normal' }).decision).toBe('accept');
+  });
+
+  it('reads a panel where everything fails as reject', () => {
+    const bad = (value) => ({ type: 'score', score: value, confidence: 1 });
+    const result = decide('review_panel', {
+      spec_compliance: bad(3),
+      code_health: bad(3),
+      security: bad(3),
+      performance: bad(3),
+    }, { risk: 'normal' });
+    expect(result.decision).toBe('reject');
+    expect(result.composite).toBeCloseTo(1);
+  });
+
+  it('normalises each score by the top level before weighting', () => {
+    const result = decide('review_panel', {
+      ...clean,
+      spec_compliance: score(3),
+    }, { risk: 'normal' });
+    // 0.35 weight on one fully failed dimension, nothing else.
+    expect(result.composite).toBeCloseTo(0.35);
+    expect(result.dimensions[0].normalised).toBeCloseTo(1);
+  });
+
+  it('applies the high-risk weight vector so security dominates', () => {
+    const result = decide('review_panel', {
+      ...clean,
+      security: score(3),
+    }, { risk: 'high' });
+    expect(result.composite).toBeCloseTo(0.45);
+    expect(result.weights.security).toBeCloseTo(0.45);
+  });
+
+  it('refuses to score an unsettled dimension', () => {
+    const result = decide('review_panel', {
+      ...clean,
+      security: score(3, 0.2),
+    }, { risk: 'normal' });
+    expect(result.composite).toBeUndefined();
+    expect(result.decision).toBe('review');
+  });
+
+  it('keeps every weight vector normalised', () => {
+    for (const risk of ['normal', 'elevated', 'high']) {
+      const weights = reviewWeights(risk);
+      expect(Object.keys(weights).sort()).toEqual([...REVIEW_DIMENSIONS].sort());
+      const total = REVIEW_DIMENSIONS.reduce((sum, key) => sum + weights[key], 0);
+      expect(total).toBeCloseTo(1);
+      expect(REVIEW_DIMENSIONS.every((key) => weights[key] >= 0)).toBe(true);
+    }
+  });
+
+  it('records a score for every dimension in the detail', () => {
+    const detail = explain('review_panel', clean);
+    expect(detail.security).toMatchObject({ band: 'settled', confidence: 1 });
+  });
+});
+
+describe('panel_composite', () => {
+  it('asks nothing and decides from state alone', () => {
+    expect(Object.keys(presets.panel_composite({}).questions)).toEqual([]);
+  });
+
+  it('rejects a run whose panels average above the reject line', () => {
+    const result = decide('panel_composite', {}, {
+      panel_delta: [{ composite: 0.9 }, { composite: 0.8 }],
+    });
+    expect(result.decision).toBe('reject');
+    expect(result.composite).toBeCloseTo(0.85);
+  });
+
+  it('weights a panel twice without changing its dimensions', () => {
+    const result = decide('panel_composite', {}, {
+      panel_delta: [{ composite: 0, weight: 1 }, { composite: 0.9, weight: 3 }],
+    });
+    expect(result.composite).toBeCloseTo(0.675);
+    expect(result.weights).toEqual([0.25, 0.75]);
+  });
+
+  it('sends an empty panel set to review rather than accept', () => {
+    expect(decide('panel_composite', {}, { panel_delta: [] }).decision).toBe('review');
+  });
+
+  it('sends a panel with a missing composite to review', () => {
+    const result = decide('panel_composite', {}, {
+      panel_delta: [{ composite: 0 }, {}],
+    });
+    expect(result.decision).toBe('review');
+    expect(result.composite).toBeUndefined();
+  });
+});
+
+describe('artifact_batch', () => {
+  it('asks one question per item in a single request', () => {
+    const { questions } = presets.artifact_batch({
+      items: [
+        { criterion: 'a', artifact_kind: 'test-log', artifact_excerpt: 'ok' },
+        { criterion: 'b', artifact_kind: 'cli-transcript', artifact_excerpt: 'ok' },
+      ],
+    });
+    expect(Object.keys(questions)).toEqual([
+      'criterion_0_addresses',
+      'criterion_1_addresses',
+    ]);
+  });
+
+  it('puts each criterion in its own field, never in one shared instruction', () => {
+    const { questions } = presets.artifact_batch({
+      items: [{ criterion: 'emits 429', artifact_kind: 'http-probe', artifact_excerpt: '429' }],
+    });
+    expect(questions.criterion_0_addresses.instructions.criterion).toBe('emits 429');
+  });
+
+  it('screens all-addresses as addresses', () => {
+    expect(decide('artifact_batch', {
+      criterion_0_addresses: noul(0.95),
+      criterion_1_addresses: noul(0.9),
+    })).toBe('addresses');
+  });
+
+  it('marks an unrelated criterion so the judge can skip it', () => {
+    expect(decide('artifact_batch', {
+      criterion_0_addresses: noul(0.95),
+      criterion_1_addresses: noul(0.02),
+    })).toBe('unrelated');
+  });
+
+  it('defers the whole batch to the judge when any answer is mid-band', () => {
+    expect(decide('artifact_batch', {
+      criterion_0_addresses: noul(0.95),
+      criterion_1_addresses: noul(0.5),
+    })).toBe('review');
+  });
+
+  it('never reports addresses with no criteria', () => {
+    expect(decide('artifact_batch', {})).toBe('review');
+  });
+});
+
+describe('unit_independence — unread answers', () => {
+  // G4: shared files settle the pair, so the dependency answer never influenced
+  // the decision and must not be presented as if it had.
+  it('marks the dependency answer unread when files settle the pair', () => {
+    const detail = explain('unit_independence', {
+      pair_0_shared_files: noul(0.99),
+      pair_0_shared_dependency: noul(0.02),
+    });
+    expect(detail.pair_0_shared_dependency.read).toBe(false);
+  });
+
+  it('leaves the dependency answer read when the pair reaches it', () => {
+    const detail = explain('unit_independence', {
+      pair_0_shared_files: noul(0.02),
+      pair_0_shared_dependency: noul(0.9),
+    });
+    expect(detail.pair_0_shared_dependency.read).toBeUndefined();
   });
 });
 
