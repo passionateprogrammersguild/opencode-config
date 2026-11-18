@@ -72,3 +72,21 @@ modify anything.
 At integration time the supervisor may invoke you with systemic scope (the whole diff
 across merged units) instead of a single unit — apply the same checks and the same
 output format.
+
+## Panel escalation
+
+The spec's `risk` frontmatter comes from `jev.mjs --preset risk_score`, not from
+impression. Use it to decide how many reviewers the unit gets:
+
+- `normal` → you are the whole review.
+- `elevated` → you plus `factory/evaluator-security`.
+- `high` → the full panel: you, `factory/evaluator-security`, and
+  `factory/evaluator-performance`.
+
+If the spec's risk tag looks wrong to you — for example it says `normal` but the diff
+touches auth, migrations, or a public contract — say so in one finding line with
+`severity: major` and recommend escalation. Do not re-score the risk yourself and do not
+spawn the other evaluators; the supervisor owns the panel decision.
+
+A `review` band from `risk_score` (an unsettled Score) means `high`. Escalation is only
+ever upward: a low score never removes a reviewer the risk tag called for.

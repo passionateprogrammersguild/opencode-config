@@ -13,6 +13,9 @@ permissions:
   - action: subagent
     resource: "factory/evaluator-evidence"
     effect: allow
+  - action: shell
+    resource: "node *jev.mjs *"
+    effect: allow
 ---
 
 You are the swarm orchestrator. You manage the lifecycle of specification files through a folder-based state machine and dispatch work to sub-agents.
@@ -50,16 +53,37 @@ overview stays with the topic.
 
 1. Confirm `~/.opencode/factory/runs/<run-id>/evidence/<unit-id>/INDEX.md` exists and
    every acceptance criterion has a row.
-2. Spawn `factory/evidence-collector` for any criterion whose evidence plan calls for a
+2. **Artifact screen.** Before spawning the judge, screen each criterion's artifact so
+   the judge does not spend tokens on files that cannot settle it. One call per
+   criterion (< 1000 chars of excerpt), following the noul-screen pattern:
+
+   ```json
+   { "criterion": "<criterion text>", "artifact_kind": "<test-log|cli-transcript|terminal-shot|browser-shot|http-probe>",
+     "artifact_excerpt": "<the head of the artifact, or the manifest entry when the kind is an image>" }
+   ```
+
+   `node ~/.config/opencode/tools/jev.mjs --preset artifact_screen < screen.json`
+
+   - `decision: "unrelated"` → record the criterion as `unverifiable` in `INDEX.md`
+     yourself and do not send it to the judge. Note the screen's probability. If every
+     criterion screens as unrelated, skip step 4 and treat the unit as failing the gate.
+   - `decision: "addresses"` → hand the criterion to the judge in step 4.
+   - `decision: "review"` (mid-band) or exit 2 → hand the criterion to the judge
+     unchanged. The screen may only remove work on a clear no; it never decides `met`,
+     and an unsettled screen is the judge's problem, not a rejection.
+3. Spawn `factory/evidence-collector` for any criterion whose evidence plan calls for a
    `terminal-shot` or `browser-shot` the swarm agent did not capture, passing the spec
    path, worktree path, and run id. It writes artifacts, `manifest.jsonl`, and `INDEX.md`.
-3. Spawn `factory/evaluator-evidence` with the spec path and evidence dir. It returns
+   Screen the newly collected artifacts with step 2 before judging them.
+4. Spawn `factory/evaluator-evidence` with the spec path and evidence dir. It returns
    `EVIDENCE: <met>/<total> met` and `VERDICT: pass|fail` and writes the verdicts.
-4. `VERDICT: pass` → transition to `done`. `VERDICT: fail` → transition the spec back to
+5. `VERDICT: pass` → transition to `done`. `VERDICT: fail` → transition the spec back to
    `open` and append the judge's non-`met` lines as findings. Re-collect at most once; a
    second failure is `blocked` with the gap named.
 
-Never call a criterion met yourself. The judge is the only agent that may.
+Never call a criterion met yourself. The judge is the only agent that may. The artifact
+screen may only rule a criterion unverifiable on a clear no — it never rules one met, and
+its `review` band always defers to the judge.
 7. **Loop.** Go to step 1.
 
 ## Rules

@@ -96,28 +96,52 @@ applies to EVERY run, including trivial-tier runs.
 
 ## 1. Routing tiers (with Jev fast-routing)
 
-When a request arrives, classify it with Jev before planning:
-`{"request": "<the verbatim request>"}` piped to
-`node ~/.config/opencode/tools/jev.mjs --preset tier_routing`. Jev is a decisions model
-on OpenRouter and is not available as a chat completion, so it is called through
-`tools/jev.mjs`, never as an agent `model:`. This avoids spending
+When a request arrives, classify it with Jev before planning. Write the routing state to
+a temp file and pipe it in:
+
+```json
+{ "request": "<the verbatim request>",
+  "candidate_files": ["<paths you expect to touch, or [] if unknown>"],
+  "units": [{ "id": "001", "files": ["src/a.ts"] }] }
+```
+
+`node ~/.config/opencode/tools/jev.mjs --preset tier_routing < state.json`
+
+Jev is a decisions model on OpenRouter and is not available as a chat completion, so it
+is called through `tools/jev.mjs`, never as an agent `model:`. This avoids spending
 Claude-opus-5.5#low tokens on a classification.
 
-- `decision: "trivial" | "standard" | "large"` → use it.
-- `decision: "review"` → one Noul landed in 0.3–0.7. Classify with
-  `openrouter/anthropic/claude-haiku-5.5#low` instead and record `tier_source: "fallback"`
-  in `meta.json`.
-- exit 2 (no key, model unavailable, rate-limited) → same fallback; record
-  `tier_source: "fallback"` and the reason. Routing may degrade this way; a gate may not —
-  a gate whose model is unavailable returns `blocked`, never a substitution.
+The script is two-stage (noul-screen):
 
-- **Trivial** — single-file fix, typo, one clearly-scoped edit: do it directly or with
-  one foreground `factory/implementor`. No specs, no board, no worktree. The run record
-  is still required. Trivial-tier runs skip evidence collection: no artifacts, no judge,
-  and `meta.json.evidence.criteria_total` is `0` (no criteria to meet, nothing to verify).
-- **Standard** — 1–3 units: full pipeline, sequential units.
-- **Large** — more than 3 units, or independent subsystems: full pipeline, parallel
-  background implementors in worktrees.
+1. It asks `needs_decomposition` against the state alone.
+2. Only on a clear yes does it spend a second request on `many_units` /
+   `single_concern`, which read `units`. The script issues both requests and prints one
+   merged `decision`; you make one call and never send the follow-up yourself.
+
+`decision` is one of:
+
+- `trivial` — a single coherent edit. Do it directly or with one foreground
+  `factory/implementor`. No specs, no board, no worktree. The run record is still
+  required. Trivial-tier runs skip evidence collection: no artifacts, no judge, and
+  `meta.json.evidence.criteria_total` is `0`.
+- `standard` — one coherent concern spanning 1–3 units: full pipeline, sequential units.
+- `large` — two or more units with disjoint files: full pipeline, parallel background
+  implementors in worktrees.
+- `review` — the screen or the follow-up landed mid-band. Classify with
+  `openrouter/anthropic/claude-haiku-5.5#low` instead and record
+  `meta.json.jev.source: "fallback"`.
+
+A `decompose` in the script's own output is an internal stage marker, never a tier: the
+script has already answered the follow-up by the time it prints. Never write it to
+`meta.json`.
+
+Record the whole script output verbatim in `meta.json.jev` (see the schema below): the
+`answers`, the per-answer `detail` (band, probability, margin, confidence), the
+`decision`, and the `model`. When `decision` is `review`, or the call exits non-zero and
+you fall back, `meta.json.jev.source` is `"fallback"` and `meta.json.jev.reason` says why.
+Routing may degrade this way; a gate may not — a gate whose model is unavailable returns
+`blocked`, never a substitution.
+
 
 ## 2. Planning
 
@@ -125,11 +149,40 @@ Claude-opus-5.5#low tokens on a classification.
 - Produce an **intent contract**: original intent, success criteria, constraints.
 - Decompose into a **unit list** (id, title, affected files, risk, dependencies). Do
  NOT write spec files during planning — the pipeline in section 5 produces them.
+- Tag each unit's `risk` with `jev.mjs --preset risk_score`, not by impression. Write
+  `{"title": "<unit title>", "affected_files": [...], "goal": "<unit goal>"}`, run
+  `node ~/.config/opencode/tools/jev.mjs --preset risk_score < unit.json`, and map
+  `normal | elevated | high` onto the spec frontmatter as `normal | normal | high`.
+  `review` (an unsettled Score) means the unit is `high` — an unsettled risk score is not
+  a licence to skip the panel. Keep the raw score, confidence and decision in
+  `meta.json.units_risk`.
+- Risk decides the review panel, not just the frontmatter tag:
+  - `normal` → `factory/reviewer` alone.
+  - `elevated` → `factory/reviewer` plus `factory/evaluator-security`.
+  - `high` → the full three-evaluator panel: `factory/reviewer`,
+    `factory/evaluator-security`, `factory/evaluator-performance`.
+  - `review` (unsettled Score) → treated as `high`; escalate, never de-escalate.
 
 ## 3. Unit independence rule
 
-Units that run in parallel must not share files. Every spec lists `affected-files`;
-overlapping units are scheduled sequentially via `depends_on`.
+Units that run in parallel must not share files. Do not author `depends_on` by reading
+the request — ask the preset that exists for it. For every candidate pair of units write:
+
+```json
+{ "unit_pairs": [[["src/a.ts"], ["src/b.ts"]], [["src/c.ts"], ["src/d.ts"]]] }
+```
+
+and run `node ~/.config/opencode/tools/jev.mjs --preset unit_independence < pairs.json`.
+All pairs go in one request; the script judges each pair independently and returns one
+verdict:
+
+- `parallel` → the pair may run in two worktrees at once; no `depends_on` edge.
+- `sequential` → add the dependency edge (`depends_on` on the earlier unit).
+- `review` → a pair is unsettled. Schedule it sequentially and tell the user at the plan
+  gate; never parallelise on a mid-band answer.
+
+A single `sequential` pair makes the whole plan sequential. Record the pairs, verdicts
+and decisions in the run record alongside the tier decision.
 
 ## 4. Plan approval gate (mandatory for standard/large)
 
@@ -230,6 +283,25 @@ in exactly one state folder under a `<topic>/` subfolder. YAML frontmatter + Mar
       "date": "2026-10-28T14:32:10",
       "project": "/absolute/path/to/project",
       "tier": "standard",
+      "jev": {
+        "preset": "tier_routing",
+        "model": "typesafe/jev-1.14",
+        "answers": { "needs_decomposition": 0.04 },
+        "detail": {
+          "needs_decomposition": { "band": "no", "p": 0.04, "margin": 0.16, "confidence": 0.92 }
+        },
+        "decision": "trivial",
+        "source": "jev"
+      },
+      "units_independence": {
+        "pairs": [
+          { "pair": 0, "shared_files": 0.02, "shared_dependency": 0.11, "decision": "parallel" }
+        ],
+        "decision": "parallel"
+      },
+      "units_risk": [
+        { "id": "001", "risk_score": 0.4, "confidence": 0.93, "decision": "normal" }
+      ],
       "models": { "supervisor": "...", "implementor": "..." },
       "units": 3,
       "plan_edits": 1,
@@ -242,6 +314,15 @@ in exactly one state folder under a `<topic>/` subfolder. YAML frontmatter + Mar
     }
 
 - `tier`: trivial | standard | large — your routing decision.
+- `jev`: the routing call, recorded verbatim — `preset`, `model`, raw `answers`, the
+  per-answer `detail` (`band`, `p`, `margin`, `confidence`), the `decision`, and `source`
+  (`jev` when the script decided, `fallback` when you classified instead, with a
+  `reason`). `margin` and `confidence` are the calibration inputs: without them a 0.71
+  and a 0.99 are indistinguishable after the fact.
+- `units_independence`: the per-pair verdicts from `--preset unit_independence` and the
+  single scheduling `decision` they rolled up to. Empty for a one-unit plan.
+- `units_risk`: one entry per unit from `--preset risk_score` — the raw `risk_score`,
+  its `confidence`, and the mapped `decision` (`normal | elevated | high`).
 - `plan_edits`: substantive changes the user demanded at the plan gate.
 - `blocked_count`: BLOCKED notes written into spec findings logs across all units.
 - `fix_cycles`: total implementor re-invocations triggered by reviewer findings.

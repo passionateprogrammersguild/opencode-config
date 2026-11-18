@@ -55,22 +55,32 @@ The factory supervisor passes:
 
 1. Read `rules/evidence.md` (artifact kinds and minimality rules) and `FACTORY-STANDARDS.md` (spec files are the single source of truth).
 2. Read the plan file at `plan_path` fully.
-3. For each unit, enumerate its acceptance criteria and score each against the four tests above (goal coverage, checkability, falsifiability, no over-collection).
-4. Decide directly from the enumeration in step 3. Apply the rule: pass if every unit goal has at least one checkable, falsifiable acceptance criterion with a planned evidence kind; fail otherwise.
-5. Run the criteria through Jev, so the pass/fail call is a measured judgement rather
-   than your impression. Write the criteria you enumerated to a temp file:
-   `{"criteria": ["<criterion text>", ...]}`, then run
+3. **Enumerate criteria (state builder — no verdict).** For each unit, enumerate its
+   acceptance criteria from the plan, in a stable order, and judge what each one *is* —
+   not whether the plan passes. Write the criteria to a temp file with the index that
+   becomes the question id:
+
+   ```json
+   { "criteria": ["<criterion text>", "<criterion text>"] }
+   ```
+
+   Index `0` becomes `criterion_0`, and so on; that mapping is the only thing you carry
+   forward. Do not write a pass/fail, score, or "looks fine" line anywhere in this step.
+   If a goal has no criterion at all, add a sentinel string naming the unmeasured goal
+   (`"<unit 003 goal: no acceptance criterion given>"`) so the absence is scored by the
+   gate rather than decided by you.
+4. Run the enumerated criteria through Jev — the gate's sole decision authority:
    `node ~/.config/opencode/tools/jev.mjs --preset adequacy < criteria.json`.
-   - `decision: "adequate"` → proceed to the report in step 6.
-   - `decision: "inadequate"` → report `fail`; the `criterion_N` answers below 0.7 are
-     the missing ones, and the index maps back to your enumeration order.
-   - `decision: "review"` (any answer in 0.3–0.7) → report `fail` and name the
-     ambiguous criteria. A gate never guesses: ambiguous is not adequate.
+   The script returns `decision`, `answers`, and `detail`; it is the only thing that
+   turns criteria into a verdict.
+   - `decision: "adequate"` → proceed to the report in step 5.
+   - `decision: "inadequate"` → report `fail`; the `criterion_N` answers below the gate
+     threshold are the missing ones, and the index maps back to your enumeration order.
+   - `decision: "review"` (any answer mid-band) → report `fail` and name the ambiguous
+     criteria by index. A gate never guesses: ambiguous is not adequate.
    - exit 2 → the model is unavailable: report `blocked`. Never substitute your own
      judgement for the gate decision.
-   If your own reading of step 3 disagrees with Jev, report `fail` and say why in one
-   line. The gate is conservative by design.
-6. Report the decision:
+5. Report the decision:
    - `pass` → return `result: adequate`. The supervisor proceeds to `spec-writer`.
    - `fail` → return `result: inadequate` with `missing`: the list of units and which goals lack criteria, plus `needed`: what the user must supply for each. Then STOP and use the `question` tool to gather that information from the user. Record the user's answer as a dated `## Amendment` in `prompt.md` (never alter the original verbatim text). Re-run the gate on the amended plan. Repeat until `pass` or the user abandons.
 
@@ -87,6 +97,10 @@ REQUIRED FROM USER:
 When `inadequate`, do not proceed. Wait for the user's answer, append it to `prompt.md`, and re-evaluate.
 
 ## Rules
+- You have one decision authority: `decide('adequacy', answers)` inside `jev.mjs`. Your
+  job is to build the state — a faithful, ordered enumeration of the plan's criteria —
+  and report what the script decided. If you believe the decision is wrong, report the
+  disagreement in one line under `NOTE:`; it is not a veto and does not change `result`.
 - If the configured model is unavailable, STOP and report the gate as blocked. Never silently substitute your own judgement for the gate decision or approve the plan on the user's behalf.
 - Jev is a decisions model. Never call it through a chat completion and never treat it as
   a chat model; `~/.config/opencode/tools/jev.mjs` is the only supported path.
