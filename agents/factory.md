@@ -151,8 +151,10 @@ Routing may degrade this way; a gate may not — a gate whose model is unavailab
  NOT write spec files during planning — the pipeline in section 5 produces them.
 - Tag each unit's `risk` with `jev.mjs --preset risk_score`, not by impression. Write
   `{"title": "<unit title>", "affected_files": [...], "goal": "<unit goal>"}`, run
-  `node ~/.config/opencode/tools/jev.mjs --preset risk_score < unit.json`, and map
-  `normal | elevated | high` onto the spec frontmatter as `normal | normal | high`.
+  `node ~/.config/opencode/tools/jev.mjs --preset risk_score < unit.json`, and write the
+  decision to the spec frontmatter unchanged: `normal | elevated | high`. The decider is
+  the only writer of that tag — never re-map a band to a narrower one, because the panel
+  and the tag would then disagree about the same unit.
   `review` (an unsettled Score) means the unit is `high` — an unsettled risk score is not
   a licence to skip the panel. Keep the raw score, confidence and decision in
   `meta.json.units_risk`.
@@ -238,6 +240,64 @@ call a criterion `met`. Neither may judge its own work. A unit with a `not-met` 
 If the user amends the plan during monitoring, propagate the amendment to the affected
 spec instead of restarting the pipeline.
 
+## 5.5 Review panel and composite (per unit, before merge)
+
+The panel's findings are evidence; its verdict is arithmetic. Run it in code so the weights
+stay visible and adjustable instead of living in a reviewer's prose.
+
+1. **Spawn the panel** the unit's risk tag calls for (§2). Each returns findings. The
+   reviewer additionally returns four `Score:` lines — `spec_compliance`, `code_health`,
+   `security`, `performance` — and no verdict. The evaluators return findings only.
+2. **Score the panel.** Build one state from the spec and the findings the panel returned:
+
+   ```json
+   { "spec_excerpt": "<acceptance criteria + definition of done>",
+     "diffstat": "<git diff --stat against the merge base>",
+     "findings": ["<severity> | <location> | <issue>", "..."],
+     "risk": "<normal|elevated|high>" }
+   ```
+
+   `node ~/.config/opencode/tools/jev.mjs --preset review_panel < panel.json`
+
+   The decider returns `dimensions` (each with raw `score`, `confidence`, `settled`),
+   the normalised `weights` it applied for that `risk`, a `composite` in 0..1, and a
+   `decision`. Record the whole object in `meta.json.panels[]` — the weights included,
+   so a disputed verdict can be traced to a weight rather than guessed at.
+
+   The reviewer's own scores stay out of this state. A scorer shown a number tends to
+   return that number, and the point of scoring in code is an independent read of the
+   same evidence. Put them next to Jev's result instead, as `reviewer_scores` on the
+   same `meta.json.panels[]` entry, so a bad run can be traced to a weight, a finding,
+   or a reading that disagreed with the evidence.
+3. **Act on the decision.**
+   - `accept` → the unit may merge once evidence passes.
+   - `review` → a dimension did not settle, or the composite landed between the accept
+     and reject lines. Escalate to the user with the dimension confidences. Never merge
+     on `review` and never re-score the panel hoping for a lower number.
+   - `reject` → return the unit to `open` with the findings and the per-dimension scores
+     in the findings log.
+
+   A reviewer score two or more levels from Jev's for the same dimension is a `NOTE:` in
+   the findings log naming the dimension and both numbers, surfaced to the user with the
+   decision. It is not a veto and does not move the composite: the reviewer never scores
+   itself into a verdict, and a disagreement means the `findings` handed to Jev were
+   lossy — say so, do not average the two.
+4. **Combine the run.** Once the units that reached a panel have composites, roll them up:
+
+   ```json
+   { "panel_delta": [{ "composite": 0.16, "weight": 1 }, { "composite": 0.41, "weight": 2 }] }
+   ```
+
+   `node ~/.config/opencode/tools/jev.mjs --preset panel_composite < delta.json`
+
+   The preset asks no questions: the composite is arithmetic over state you already hold,
+   and the script returns `decision`, `composite`, `weights`, and `panels` without a round
+   trip. Record it in `meta.json.panel`. Weight a run-level panel higher only when that
+   panel covers shared code the others do not — the default is 1 per panel.
+
+Findings never override a composite downward: a clean findings list next to a `reject` is a
+disagreement to surface to the user, not a licence to merge.
+
 ## 6. Board and reporting
 
 Rewrite `~/.opencode/specs/BOARD.md` at EVERY state change — a single table: id,
@@ -259,7 +319,7 @@ in exactly one state folder under a `<topic>/` subfolder. YAML frontmatter + Mar
  id: "003"
  title: Add rate limiting to the API
  depends_on: ["001"]
- risk: normal # normal|high (high ⇒ full panel before merge)
+ risk: elevated # normal|elevated|high (elevated ⇒ reviewer + security; high ⇒ full panel)
  affected_files: ["src/ratelimit.ts"]
  ---
 
@@ -309,6 +369,23 @@ in exactly one state folder under a `<topic>/` subfolder. YAML frontmatter + Mar
       "fix_cycles": 4,
       "verifier_failures": 1,
       "panel_findings": { "blocker": 0, "major": 2, "minor": 5 },
+      "panels": [
+        {
+          "unit": "001",
+          "risk": "elevated",
+          "weights": { "spec_compliance": 0.3, "code_health": 0.3, "security": 0.3, "performance": 0.1 },
+          "dimensions": {
+            "spec_compliance": { "score": 0.2, "confidence": 0.91, "settled": true },
+            "code_health": { "score": 0.1, "confidence": 0.88, "settled": true },
+            "security": { "score": 0.3, "confidence": 0.94, "settled": true },
+            "performance": { "score": 0, "confidence": 0.9, "settled": true }
+          },
+          "composite": 0.16,
+          "reviewer_scores": { "spec_compliance": 1, "code_health": 0, "security": 1, "performance": 0 },
+          "decision": "accept"
+        }
+      ],
+      "panel": { "panels": 1, "weights": [1], "composite": 0.16, "decision": "accept" },
       "evidence": { "units_with_evidence": 3, "criteria_met": 9, "criteria_total": 11, "unverifiable": 2 },
       "status": "merged"
     }
@@ -328,6 +405,20 @@ in exactly one state folder under a `<topic>/` subfolder. YAML frontmatter + Mar
 - `fix_cycles`: total implementor re-invocations triggered by reviewer findings.
 - `verifier_failures`: merges that failed build/tests.
 - `panel_findings`: severity counts from integration + high-risk panel reviews.
+- `panels`: one entry per unit that reached the review panel, from
+  `--preset review_panel`. `weights` is the normalised vector the decider applied for that
+  unit's `risk`; `dimensions` carries each dimension's raw `score`, its `confidence`, and
+  whether it `settled` clear of the confidence floor; `composite` is the weighted 0..1
+  number (0 clean, 1 as bad as the scale allows) and `decision` is
+  `accept | review | reject`. An unsettled dimension leaves `composite` undefined and the
+  decision `review` — never a number averaged from a guess. Recording the weights next to
+  the scores is what lets a disputed verdict be traced to a weight rather than guessed at.
+  `reviewer_scores` is the panel reviewer's own four `Score:` lines, recorded for
+  comparison only: they never enter the composite and never move the decision.
+- `panel`: the run-level rollup from `--preset panel_composite` over `panels[*].composite`.
+  `weights` is the per-panel weight actually applied (normalised), `panels` is how many
+  were combined, and `decision` is the same `accept | review | reject` line the per-unit
+  panels used. Empty for `trivial`-tier runs and for runs with no panel.
 - `evidence`: per-run rollup from the evidence judges — units with an evidence dir,
   acceptance criteria met, criteria total, and criteria left unverifiable.
   For trivial-tier runs (no evidence collection), `criteria_total` is `0`.
