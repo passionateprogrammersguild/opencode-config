@@ -75,6 +75,32 @@ const LOW = BAND;                      // acting here costs only time
 // `detail` cannot disagree about what "settled" meant.
 const CONFIDENCE_FLOOR = 0.5;
 
+// The reviewer's four dimensions, one Score each, answered in one request and
+// combined here. Weight vectors are code, per the composite-scoring pattern, so
+// a ranking that disagrees with the team is fixed by editing a number rather
+// than rewriting a reviewer's prose. Higher score = more defect, on a 0..3 scale
+// that is normalised by the top level before weighting.
+const REVIEW_TOP_LEVEL = 3;
+const REVIEW_DIMENSIONS = ['spec_compliance', 'code_health', 'security', 'performance'];
+
+// A `normal` unit is reviewed for correctness first; a `high` unit is one where
+// a security miss is the expensive failure, so security outweighs the other
+// three and performance is nearly irrelevant next to it.
+//
+// The vectors are the validation: each must cover exactly REVIEW_DIMENSIONS and
+// sum to 1, because the composite is already a 0..1 number and a vector summing
+// to 0.95 would cap a fully-failed panel below `reject`. That is asserted in
+// `tests/tools/jev.test.ts` rather than checked at runtime — a typo should fail
+// the suite, not silently rescale the accept/reject line at review time.
+const REVIEW_WEIGHTS = {
+  normal: { spec_compliance: 0.35, code_health: 0.35, security: 0.2, performance: 0.1 },
+  elevated: { spec_compliance: 0.3, code_health: 0.3, security: 0.3, performance: 0.1 },
+  high: { spec_compliance: 0.25, code_health: 0.25, security: 0.45, performance: 0.05 },
+};
+
+export const reviewWeights = (risk) => REVIEW_WEIGHTS[risk] ?? REVIEW_WEIGHTS.normal;
+export { REVIEW_DIMENSIONS, REVIEW_TOP_LEVEL };
+
 const PRESETS = {
   // Screen first, then decompose — the noul-screen pattern. A request that is
   // plainly one small edit never pays for the decomposition questions, and the
@@ -168,6 +194,75 @@ const PRESETS = {
     }),
   },
 
+  // Batch artifact screen: one request for every criterion on the unit. Each
+  // question carries its own criterion and excerpt, so this is many states in
+  // one request, which is what the fan-out pattern allows. A per-criterion loop
+  // would pay a round trip per criterion for the same total state.
+  artifact_batch: {
+    state: ['items'],
+    questions: (state) => ({
+      questions: Object.fromEntries(
+        (state.items ?? []).map((item, index) => [
+          `criterion_${index}_addresses`,
+          noul(
+            {
+              criterion: item.criterion,
+              kind: item.artifact_kind,
+              artifact: item.artifact_excerpt,
+            },
+            'The artifact shows the outcome the criterion names',
+            'The artifact is unrelated, empty, or shows a different behavior',
+          ),
+        ]),
+      ),
+    }),
+  },
+
+  // One request for the whole panel: four Scores, one per dimension, all read
+  // against the same `spec_excerpt`, `diffstat` and `findings`. Findings are the
+  // evidence behind each score, not a replacement for it — this is the
+  // composite-scoring pattern's "score each dimension separately" half.
+  review_panel: {
+    state: ['spec_excerpt', 'diffstat', 'findings', 'risk'],
+    questions: () => ({
+      questions: {
+        spec_compliance: score('How far does `diffstat` and `findings` fall short of `spec_excerpt`?', [
+          'Nothing missing: every acceptance criterion and definition-of-done item is met',
+          'Minor gaps: a criterion is partially met, or a convention is bent',
+          'Major gaps: a criterion is unmet, or the change does something the spec forbids',
+          'Does not implement the spec, or the diff contradicts it',
+        ]),
+        code_health: score('How unhealthy is the code in `findings`?', [
+          'Clean: no Code Health degradation, nothing a reviewer would call back',
+          'Localized: a naming, duplication, or complexity problem confined to the change',
+          'Broad: Code Health regressed, or the structure forces the next change to fight it',
+          'Unmaintainable: the change makes the file worse than it was, or Code Health dropped hard',
+        ]),
+        security: score('How much security risk does `findings` evidence?', [
+          'None observed: no input, auth, secret, or injection surface touched unsafely',
+          'Low: a hardening opportunity, no exploitable path',
+          'Serious: a plausible path to data exposure, privilege, or injection',
+          'Critical: an exploitable vulnerability, or a secret committed in the clear',
+        ]),
+        performance: score('How much performance risk does `findings` evidence?', [
+          'None observed: no hot path, no per-item work added',
+          'Low: a measurable but harmless cost',
+          'Serious: a hot path or N+1 that users would feel',
+          'Critical: an unbounded or quadratic cost on a user-facing path',
+        ]),
+      },
+    }),
+  },
+
+  // No questions: the composite is arithmetic on the per-panel results the
+  // supervisor already holds. Keeping it as a preset rather than a prompt step
+  // makes the weights and the accept/review/reject line the same code path for
+  // one unit and for the run. The decider reads `panel_delta` from the state.
+  panel_composite: {
+    state: ['panel_delta'],
+    questions: () => ({ questions: {} }),
+  },
+
   // Risk scales the review panel. A Score rather than a Noul, so thresholds on
   // `risk` can move without re-asking the question.
   risk_score: {
@@ -193,6 +288,46 @@ export const presetState = (name) => PRESETS[name]?.state ?? [];
 // not invent a probability, and may never round a mid-band answer into a guess:
 // `review` is a real outcome that asks for a human.
 // ---------------------------------------------------------------------------
+
+// A dimension is settled when its Score clears the confidence floor. Normalising
+// by the top level puts every dimension on one 0..1 scale, so a weight means the
+// same thing whichever question it multiplies.
+function panelScores(answers) {
+  return REVIEW_DIMENSIONS.map((dimension) => {
+    const answer = answers?.[dimension];
+    const settled = typeof answer?.score === 'number' && (answer.confidence ?? 0) >= CONFIDENCE_FLOOR;
+    return {
+      dimension,
+      settled,
+      score: settled ? answer.score : undefined,
+      normalised: settled ? answer.score / REVIEW_TOP_LEVEL : undefined,
+      confidence: answer?.confidence ?? 0,
+    };
+  });
+}
+
+// Composite in 0..1 where 0 is clean and 1 is as bad as every dimension allows.
+// An unsettled dimension makes the composite undefined rather than averaging a
+// guess into it: a panel that could not read a score has no verdict.
+export function compositeScores(answers, weights = reviewWeights('normal')) {
+  const dimensions = panelScores(answers);
+  const composite = dimensions.every((d) => d.settled)
+    ? dimensions.reduce((sum, d) => sum + weights[d.dimension] * d.normalised, 0)
+    : undefined;
+  return { composite, dimensions, weights };
+}
+
+const ACCEPT_BELOW = 1 / 3;
+const REJECT_ABOVE = 2 / 3;
+
+// One line for both the per-unit panel and the run-level composite, so a unit
+// and a run cannot disagree about what "accept" meant.
+export function panelDecision(composite) {
+  if (typeof composite !== 'number' || !Number.isFinite(composite)) return 'review';
+  if (composite > REJECT_ABOVE) return 'reject';
+  if (composite > ACCEPT_BELOW) return 'review';
+  return 'accept';
+}
 
 const DECIDERS = {
   // Stage one is the screen. Only a clear yes pays for the second request.
@@ -251,6 +386,56 @@ const DECIDERS = {
     return 'review';
   },
 
+  // Every criterion is its own state, so this is many states in one request, not
+  // one state asked about twice. Returns one verdict per index, in index order;
+  // the caller zips them against its own criteria list.
+  artifact_batch(answers) {
+    const indices = Object.keys(answers ?? {})
+      .map((key) => /^criterion_(\d+)_addresses$/.exec(key)?.[1])
+      .filter((index) => index !== undefined)
+      .map(Number)
+      .sort((a, b) => a - b);
+    if (indices.length === 0) return 'review';
+    const verdicts = indices.map((index) => {
+      const r = read(answers, `criterion_${index}_addresses`, HIGH);
+      if (r.band === 'yes') return 'addresses';
+      if (r.band === 'no') return 'unrelated';
+      return 'review';
+    });
+    if (verdicts.includes('review')) return 'review';
+    return verdicts.includes('unrelated') ? 'unrelated' : 'addresses';
+  },
+
+  // The composite-scoring pattern's second half. `state.risk` picks the weight
+  // vector, so a high-risk unit weights security 45% without changing any prompt.
+  // `decision` is the same `panelDecision` line the run-level composite uses: one
+  // panel must not be able to call a composite `accept` that a run would `review`.
+  review_panel(answers, state) {
+    const result = compositeScores(answers, reviewWeights(state?.risk));
+    return { ...result, decision: panelDecision(result.composite) };
+  },
+
+  // Cross-panel combination (G3). Each entry is { composite, weight }, so one
+  // panel can count double without touching the dimensions it scored. Weights
+  // default to 1 and are normalised here, not by the caller.
+  panel_composite(_answers, state) {
+    const panels = Array.isArray(state?.panel_delta) ? state.panel_delta : [];
+    const weighted = panels
+      .filter((panel) => typeof panel?.composite === 'number' && Number.isFinite(panel.composite))
+      .map((panel) => ({ composite: panel.composite, weight: Number.isFinite(panel.weight) && panel.weight > 0 ? panel.weight : 1 }));
+    if (weighted.length === 0 || weighted.length !== panels.length) {
+      return { decision: 'review', composite: undefined, weights: [] };
+    }
+    const total = weighted.reduce((sum, panel) => sum + panel.weight, 0);
+    const composite = weighted.reduce((sum, panel) => sum + panel.weight * panel.composite, 0) / total;
+    return {
+      decision: panelDecision(composite),
+      composite,
+      weights: weighted.map((panel) => panel.weight / total),
+      panels: weighted.length,
+    };
+  },
+
   // A Score answer's position is `score`; confidence says whether it is settled.
   risk_score(answers) {
     const answer = answers?.risk;
@@ -262,9 +447,9 @@ const DECIDERS = {
   },
 };
 
-export function decide(preset, answers) {
+export function decide(preset, answers, state) {
   const decider = DECIDERS[preset];
-  return decider ? decider(answers) : undefined;
+  return decider ? decider(answers, state) : undefined;
 }
 
 // Score and Choice answers carry `confidence` directly and have no `noul`, so
@@ -285,9 +470,22 @@ export function readScore(answer, floor) {
 // numbers a calibration pass needs instead of the bare verdict.
 export function explain(preset, answers) {
   const entries = Object.entries(answers ?? {});
-  return Object.fromEntries(
+  const detail = Object.fromEntries(
     entries.map(([id, answer]) => [id, explainOne(preset, id, answer)]),
   );
+  // A pair with shared files never reaches its dependency answer, so that answer
+  // never influenced the decision. Recording it as if it had would let a
+  // calibration pass regress a threshold against a value nothing read.
+  if (preset === 'unit_independence') markUnreadDependencies(answers, detail);
+  return detail;
+}
+
+function markUnreadDependencies(answers, detail) {
+  for (const id of Object.keys(detail)) {
+    if (!id.endsWith('_shared_dependency')) continue;
+    const files = read(answers, id.replace('_shared_dependency', '_shared_files'), HIGH);
+    if (files.band !== 'no') detail[id].read = false;
+  }
 }
 
 function explainOne(preset, id, answer) {
@@ -305,6 +503,16 @@ function thresholdFor(preset, id) {
     return HIGH;
   }
   if (preset === 'adequacy') return GATE;
+  // The batch screen asks the same question as the single screen, per criterion,
+  // so it must report against the same band its decider used.
+  if (preset === 'artifact_batch') return HIGH;
+  // review_panel answers are Scores, so explainOne routes them through readScore
+  // and never reaches here; the branch is named so a future non-Score addition
+  // does not silently inherit HIGH.
+  if (preset === 'review_panel') return CONFIDENCE_FLOOR;
+  // panel_composite has no answers of its own; the composite is arithmetic over
+  // state.panel_delta and is reported by the decider, not by explain().
+  if (preset === 'panel_composite') return CONFIDENCE_FLOOR;
   return HIGH;
 }
 
@@ -378,7 +586,7 @@ async function readStdin() {
 async function runFollowUp(preset, state, first, out) {
   const second = await post({ state, ...PRESETS[preset].followUp().questions });
   out.followup = { answers: second.answers, detail: explain(preset, second.answers) };
-  out.decision = decide(preset, second.answers);
+  out.decision = decide(preset, second.answers, state);
   out.answers = { ...first.answers, ...second.answers };
   out.usage = {
     input_tokens: (first.usage?.input_tokens ?? 0) + (second.usage?.input_tokens ?? 0),
@@ -406,7 +614,18 @@ export async function main() {
 
   const state = JSON.parse(raw);
   const build = PRESETS[preset].questions;
-  const first = await post({ state, ...build(state).questions });
+  const questionSet = build(state).questions;
+
+  // A preset with no questions asks nothing: its decision is arithmetic over the
+  // state the caller already holds. Posting an empty request would bill a round
+  // trip and return no answers to record.
+  if (Object.keys(questionSet).length === 0) {
+    const decision = decide(preset, {}, state);
+    console.log(JSON.stringify({ model: undefined, preset, answers: {}, detail: {}, decision, usage: undefined }, null, 2));
+    return;
+  }
+
+  const first = await post({ state, ...questionSet });
   const out = {
     model: first.model,
     preset,
@@ -414,7 +633,7 @@ export async function main() {
     detail: explain(preset, first.answers),
     usage: first.usage,
   };
-  out.decision = decide(preset, first.answers);
+  out.decision = decide(preset, first.answers, state);
 
   console.log(JSON.stringify(out.decision === 'decompose' ? await runFollowUp(preset, state, first, out) : out, null, 2));
 }
