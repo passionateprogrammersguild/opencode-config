@@ -54,23 +54,35 @@ overview stays with the topic.
 1. Confirm `~/.opencode/factory/runs/<run-id>/evidence/<unit-id>/INDEX.md` exists and
    every acceptance criterion has a row.
 2. **Artifact screen.** Before spawning the judge, screen each criterion's artifact so
-   the judge does not spend tokens on files that cannot settle it. One call per
-   criterion (< 1000 chars of excerpt), following the noul-screen pattern:
+   the judge does not spend tokens on files that cannot settle it. Send every criterion on
+   the unit in ONE call (< 1000 chars of excerpt each), following the fan-out pattern — a
+   per-criterion loop pays a round trip per criterion for the same total state:
 
    ```json
-   { "criterion": "<criterion text>", "artifact_kind": "<test-log|cli-transcript|terminal-shot|browser-shot|http-probe>",
-     "artifact_excerpt": "<the head of the artifact, or the manifest entry when the kind is an image>" }
+   { "items": [
+       { "criterion": "<criterion text>",
+         "artifact_kind": "<test-log|cli-transcript|terminal-shot|browser-shot|http-probe>",
+         "artifact_excerpt": "<the head of the artifact, or the manifest entry when the kind is an image>" }
+   ] }
    ```
 
-   `node ~/.config/opencode/tools/jev.mjs --preset artifact_screen < screen.json`
+   `node ~/.config/opencode/tools/jev.mjs --preset artifact_batch < screen.json`
 
-   - `decision: "unrelated"` → record the criterion as `unverifiable` in `INDEX.md`
-     yourself and do not send it to the judge. Note the screen's probability. If every
-     criterion screens as unrelated, skip step 4 and treat the unit as failing the gate.
-   - `decision: "addresses"` → hand the criterion to the judge in step 4.
-   - `decision: "review"` (mid-band) or exit 2 → hand the criterion to the judge
+   Read the one JSON object it prints; `detail.criterion_<N>_addresses` holds each
+   criterion's probability, band and confidence, keyed in the order you sent `items`.
+
+   - `decision: "addresses"` → hand every criterion to the judge in step 4.
+   - `decision: "unrelated"` → at least one criterion screened as unrelated. Read
+     `detail` yourself: record each criterion whose band is `no` as `unverifiable` in
+     `INDEX.md`, note its probability, and do not send it to the judge. The rest go on.
+     If every criterion is `unverifiable`, skip step 4 and treat the unit as failing.
+   - `decision: "review"` (mid-band) or exit 2 → hand the whole set to the judge
      unchanged. The screen may only remove work on a clear no; it never decides `met`,
      and an unsettled screen is the judge's problem, not a rejection.
+
+   The batch decider is all-or-nothing by design: `unrelated` means "at least one needs
+   dropping", so index-level judgement stays yours. Never send more than ~30 items in one
+   request; split a larger unit into batches and keep the index base per batch.
 3. Spawn `factory/evidence-collector` for any criterion whose evidence plan calls for a
    `terminal-shot` or `browser-shot` the swarm agent did not capture, passing the spec
    path, worktree path, and run id. It writes artifacts, `manifest.jsonl`, and `INDEX.md`.
