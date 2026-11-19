@@ -183,6 +183,12 @@ const PRESETS = {
 
   // Artifact screen: asked before a judge spends tokens reading a file. A clear
   // no is `unverifiable` with no further model work.
+  //
+  // The orchestrator's evidence gate uses `artifact_batch`, which is this question
+  // repeated per item in one request. This single-criterion form stays as the
+  // path for a standalone check — one artifact pasted by hand, or a re-screen of
+  // a criterion whose evidence was replaced — so that case does not need a
+  // one-element `items[]` to say one thing.
   artifact_screen: {
     state: ['criterion', 'artifact_kind', 'artifact_excerpt'],
     questions: () => ({

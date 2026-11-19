@@ -2,11 +2,13 @@
 
 Reference: docs.typesafe.ai (System One, State, Noul, Score, Confidence, the six patterns).
 Audited: `agents/**`, `tools/jev.mjs`, `tools/checkModels.mjs`, `rules/**`,
-`tests/tools/jev.test.ts`, `opencode.json`, and the runs under `~/.opencode/factory/runs`.
+`tests/tools/jev.test.ts`, `tests/agents/prompts.test.ts`, `opencode.json`, and the runs
+under `~/.opencode/factory/runs`.
 
 Status: this records a completed remediation. §1 states what is wired now. §2 records each
-finding and what closed it, plus the three notes (N1–N3) raised in the follow-up pass.
-§3 lists what is still open.
+finding and what closed it, the three notes (N1–N3) raised in the follow-up pass, the four
+second-pass gaps (G1–G4), and the two notes that followed (N4, out of closing N3; N5, out of
+closing N4). §3 lists the single item still open.
 
 ## 1. What is wired
 
@@ -17,7 +19,9 @@ finding and what closed it, plus the three notes (N1–N3) raised in the follow-
 | `agents/factory.md` §3 | `jev.mjs --preset unit_independence` over `unit_pairs` | speculative fan-out: every pair in one request; `shared_files` settles a pair, `shared_dependency` is read only after |
 | `agents/factory.md` §2 and `agents/factory/reviewer.md` | risk tag → review panel scope | routing by confidence: `review` escalates to `high`; escalation is upward only |
 | `agents/factory/prompt-adequacy-gate.md` | `jev.mjs --preset adequacy` over an enumerated `criteria` array | fan-out, one Noul per criterion; the gate builds state and holds no verdict of its own |
-| `agents/orchestrator.md` evidence gate | `jev.mjs --preset artifact_screen` per criterion, before the judge | noul-screen: a clear no is `unverifiable` with no judge call; `review` defers to the judge |
+| `agents/orchestrator.md` evidence gate | `jev.mjs --preset artifact_batch` over `items[]`, before the judge | fan-out: every criterion's artifact in one request; a clear no is `unverifiable` with no judge call |
+| `agents/factory.md` §5.5 and `agents/factory/reviewer.md` | `jev.mjs --preset review_panel` over `spec_excerpt`, `diffstat`, `findings`, `risk` | composite scoring: four Scores in one request, normalised by `REVIEW_TOP_LEVEL` and weighted by the unit's risk vector in code |
+| `agents/factory.md` §5.5 step 4 | `jev.mjs --preset panel_composite` over `panel_delta` | composite scoring at run level: per-panel weights, one accept/review/reject line shared with the per-unit panel |
 | `agents/factory.md` run record | `meta.json.jev`, `.units_independence`, `.units_risk` | calibration: raw answers plus per-answer `detail` (`band`, `p`, `margin`, `confidence`) persisted per run |
 | `tools/jev.mjs` | per-question thresholds (`SCREEN`, `HIGH`, `GATE`, `LOW`), exit codes `2/3/4`, bounded retry | probability routing: the cost of a false yes sets the bar per action |
 | `tools/checkModels.mjs` | `POST /api/alpha/decisions` probe | correct: decisions models are absent from `/models` |
@@ -26,7 +30,7 @@ finding and what closed it, plus the three notes (N1–N3) raised in the follow-
 ## 2. Resolved findings
 
 Each finding is closed by a change in the working tree. The "closed by" column names the
-construct that carries the fix, not a commit. F10 is the only partial.
+construct that carries the fix, not a commit.
 
 | # | Finding | Status | Closed by |
 |---|---|---|---|
@@ -39,7 +43,7 @@ construct that carries the fix, not a commit. F10 is the only partial.
 | F7 | The adequacy gate had three decision authorities | resolved | `prompt-adequacy-gate.md` step 3 is a state builder with no verdict; `decide('adequacy', answers)` is the sole authority and disagreement is a `NOTE:`, not a veto |
 | F8 | Thresholds were global; docs require per-action scaling | resolved | `SCREEN` / `HIGH` / `GATE` / `LOW` bands live per question, and `thresholdFor` reports each answer against the band its decider used |
 | F9 | Confidence was never read | resolved | `read()` returns `{band, p, margin, confidence}`; `explain()` writes it per answer and `meta.json.jev.detail` persists it |
-| F10 | The highest-stakes gates had no measured judgement | partially open | Artifact screen shipped (`PRESETS.artifact_screen` + `agents/orchestrator.md` evidence gate step 2). The reviewer side is still open — see §3 |
+| F10 | The highest-stakes gates had no measured judgement | resolved | Both halves shipped. Evidence: `PRESETS.artifact_batch` + `agents/orchestrator.md` step 2. Review: `PRESETS.review_panel` + `agents/factory.md` §5.5, with the per-dimension weights in `REVIEW_WEIGHTS` and the verdict from `panelDecision` |
 | F11 | No fallback calibration; degradation was invisible | resolved | `meta.json.jev` carries `preset`, `model`, `answers`, `detail`, `decision`, `source`, and `reason` when `source` is `fallback` |
 | F12 | Missing operational guardrails in `jev.mjs` | resolved | Exit codes `2/3/4`, one bounded retry with backoff on 429/5xx, and a 3 s timeout on the stored-key probe |
 
@@ -60,95 +64,96 @@ written for the Noul case and then reused for a type it did not understand. The 
 same in both — dispatch on the answer's shape, and make the empty case an explicit verdict
 rather than a fold over nothing.
 
+N3 raised a second point that turned out to matter more than its own fix: the reviewer
+prompt is not scoreable by CodeScene, so nothing but a test can hold it honest. N4 is the
+first consequence of that.
+
+### G1–G4 — gaps found in the follow-up pass
+
+Identified while checking N1–N3; none was part of the original audit. G1–G3 were
+expense-or-visibility gaps, not correctness bugs, and are now closed. G4 was already
+closed by the time it was written up.
+
+| # | Gap | Status | Closed by |
+|---|---|---|---|
+| G1 | `artifact_screen` was one request per criterion | resolved | `PRESETS.artifact_batch` takes `items[]` and emits `criterion_N_addresses` for all of them; `DECIDERS.artifact_batch` returns one verdict per index. `agents/orchestrator.md` step 2 sends one call per unit and reads `detail` per index. Each criterion carries its own artifact, so this is many states in one request — fan-out, not one state asked twice |
+| G2 | The reviewer had no composite score (F10 remainder) | resolved | `PRESETS.review_panel` asks four Scores in one request; `compositeScores` normalises by `REVIEW_TOP_LEVEL` and weights by `REVIEW_WEIGHTS[risk]`. `agents/factory/reviewer.md` emits the four `Score:` lines as evidence and no verdict |
+| G3 | Review scores were not compared across panels | resolved | `PRESETS.panel_composite` takes `panel_delta` of `{ composite, weight }` and returns one composite plus the normalised per-panel weights, through the same `panelDecision` line as the per-unit panel. `agents/factory.md` §5.5 step 4 records it in `meta.json.panel` |
+| G4 | `unit_independence` recorded answers nobody read | resolved | `explain()` calls `markUnreadDependencies`, which writes `read: false` on a `shared_dependency` whose pair had shared files. A calibration pass can no longer regress a dependency threshold against an answer that never reached a decider |
+
+G3 is the one that made the weights worth writing down. Two panels with identical
+composites and different dimensions are the same number for different reasons, and only the
+weight vector distinguishes them. `meta.json.panels[]` keeps `weights` and `dimensions`
+beside the composite so a disputed verdict resolves to a weight or a reading, not to a guess.
+
+### N4 — the evaluator prompts inherited a format they no longer fit
+
+`evaluator-security.md` and `evaluator-performance.md` both said "same format as the
+per-unit reviewer". That was accurate when the reviewer emitted a flat findings list. Once
+the reviewer emitted four `Score:` lines, the same sentence told an evaluator that owns one
+dimension to produce four — and the two it does not own would have been either absent or a
+fabricated `0`. Downstream, a missing dimension reads as "not scored by this agent" while a
+`0` reads as "checked and clean", so the failure mode was a silent false pass on exactly the
+dimensions the panel escalates for.
+
+This is N1/N2's shape in prose rather than code: a prompt reused for a shape it does not
+own. Each prompt now emits the single `Score:` line for its own dimension, and carries the
+same "the supervisor decides" paragraph the reviewer does.
+
+**A judgement call on `normaliseWeights`.** The earlier fix would have split that function
+into `isWeightVector` and `isNonNegativeWeight` predicates. It turned out to be dead code —
+`reviewWeights` returns the constant table and `panel_composite` normalises inline — so the
+predicates would have validated nothing at runtime. They are expressed as a test instead
+(`keeps every weight vector normalised`), because `REVIEW_WEIGHTS` is a constant table: a
+runtime guard could only fire on a hand-edit, which the test catches earlier and louder. The
+invariant that matters is that each vector sums to 1, since the composite is already a 0..1
+number and a vector summing to 0.95 would cap a fully-failed panel below the reject line.
+Same protection, no dead code, no illusion of validation that is not running.
+
+### N5 — the N4 rule had no guard
+
+N4 ended with an instruction: a prompt that owns one dimension states its own line. Nothing
+enforced it. Markdown prompts are not scoreable by CodeScene, and no test read `agents/`, so
+the rule lived in §4 as advice a future editor could break without a failure. That is the
+same position N4 was in before it was found — the defect was only visible by reading two
+files that disagreed.
+
+`tests/agents/prompts.test.ts` turns the rule into a guard. It walks every `agents/**/*.md`
+and fails on the phrasings that delegate an output shape — "same format as", "format matches
+the", "as the *agent* emits" — so a prompt cannot inherit a sibling's shape by reference
+without the suite naming the file and line. Three parts matter:
+
+- It matches the **delegation phrase**, not any mention of another agent. "Apply the same
+  checks as the reviewer" is legitimate and passes; the test's own benign cases assert this,
+  so tightening the rule later cannot quietly start flagging prose.
+- It keeps the exact sentence N4 shipped as a positive case, so the rule is proven to fire on
+  the defect it was written for, not just to pass on the current tree.
+- It is the one test in the suite whose subject is a prompt, which is why it lives beside the
+  prompts rather than in `tests/tools`.
+
+This closes the detectable half. The half it cannot reach is a prompt whose stated format is
+internally wrong — a single `Score:` line labelled with the wrong dimension, or a scale that
+disagrees with `REVIEW_TOP_LEVEL`. That is a consistency question between two files that both
+parse fine, and it stays where N3 left it: manual review, because no test can tell a wrong
+sentence from a different one.
+
 ## 3. What is still open
 
-### F10 remainder — the reviewer has no composite score
+### Merge-time `risk_score`
 
-The artifact screen closed the evidence half of F10: `agents/orchestrator.md` step 2 now
-screens each criterion's artifact against the criterion and hands only `addresses` to the
-judge, with `unrelated` settled as `unverifiable` and `review` deferring to the judge. The
-review half is untouched.
+Risk is scored at planning time and never re-read before merge, even though the artifact
+that would settle it — the diff — only exists then. This is the one open item.
 
-`agents/factory/reviewer.md` still emits a flat severity-ordered findings list, and
-`meta.json.panel_findings` counts `blocker` / `major` / `minor` across the panel. That
-throws away the distinction the equal weights imply. Three separate panels produce three
-unordered lists, and the supervisor has no code-side rule for combining them — so the
-"panel" is three opinions in a row, not a composite.
-
-The composite-scoring pattern is the missing piece: score each dimension independently,
-normalise, and combine with weights in code. The dimensions are already named by the
-panel: spec compliance, code health, security, performance. Each should be a Score
-question, not a findings list, so the weight vector stays visible and adjustable instead
-of living in a reviewer's prose.
-
-Two smaller items fall out of the same gap:
-
-- **`elevated` collapses in the frontmatter.** `risk_score` returns `normal | elevated |
-  high`, but the spec schema only allows `risk: normal|high`. The supervisor keeps the
-  panel decision, so behaviour is correct, but `agents/factory/reviewer.md` opens with
-  "the spec's `risk` frontmatter comes from `risk_score`" while the tag cannot represent
-  the middle band. Either widen the frontmatter to three values or state in the reviewer
-  prompt that the tag is a lossy projection and the supervisor owns the panel.
-
-**Fix shape.** Widen the tag: `risk: normal|elevated|high` in the schema block, and have
-`risk_score`'s decider be the only writer. The panel is already keyed on three values in
-`agents/factory.md` §2, so the schema is the only place that flattens it. A lossy-projection
-comment is the cheaper option but it keeps two sources of truth for the panel.
-
-- **A merge-time decision is still by impression.** Risk is scored at planning time and
-  never re-read before merge, even though the artifact that would settle it — the diff —
-  only exists then. A `risk_score` call on the merged diff, compared against the planned
-  score, is the natural place for probability routing: a higher bar to merge unreviewed
-  than to plan.
-
-**Fix shape.** The docs make the rule concrete: thresholds scale with the cost of being
-wrong, and the merge has more at stake than the plan. Add a `risk_score` call in the
-integration step with a `HIGH`-style band and a higher `CONFIDENCE_FLOOR`, and route on the
+**Fix shape.** A `risk_score` call in the integration step on the merged diff, with a
+`HIGH`-style band and a higher `CONFIDENCE_FLOOR` than the planning call, routed on the
 delta rather than the absolute value: `merged_score > planned_score` by more than one band
-is an escalation to the full panel even when the absolute score is still `elevated`. This
-is the one place the pipeline can catch a unit whose diff turned out to touch more than its
-title implied — the reviewer's "risk tag looks wrong" finding is the same signal delivered
-late and by impression.
+escalates to the full panel even when the absolute score is still `elevated`. The docs make
+the rule concrete — thresholds scale with the cost of being wrong, and the merge has more
+at stake than the plan.
 
-### Other gaps found in the follow-up pass
-
-These four were identified while checking N1–N3 and were not part of the original audit.
-None of them is a correctness bug; each is a place where the pipeline is more expensive, or
-less informative, than the patterns require.
-
-**G1 — `artifact_screen` is one request per criterion.** `agents/orchestrator.md` step 2
-loops over criteria and spawns a separate `jev.mjs` call for each. The docs are explicit
-that questions sharing a state belong in one request, and that adding questions is close to
-free while a round trip is not; the preset already knows how to fan out (`adequacy` maps
-`criteria[]` to `criterion_N`). The fix is the same shape: a preset that takes
-`[{ criterion, artifact_kind, artifact_excerpt }]` and emits `criterion_N_addresses`, with
-the decider returning one verdict per index and the orchestrator reading a single JSON
-object. Note the distinction from the docs' warning: splitting is only wrong when the later
-questions read the *same* state. Here each criterion has its own artifact, so this is not
-one state asked about twice — it is many states, which the API accepts in one request
-because every question carries its own `instructions` fields. Worth confirming against the
-model's per-question context limit before shipping a 60-criterion unit.
-
-**G2 — The reviewer has no composite score (F10 remainder).** Restated above; the concrete
-work is four Score questions in one request — spec compliance, code health, security,
-performance — normalised and weighted in the supervisor, with the weight vector written to
-`meta.json`. Findings stay as the evidence behind a score, not as a replacement for it.
-
-**G3 — Review scores are not compared across panels.** Once G2 lands, three panels produce
-three composite scores with no rule for combining them. The composite-scoring pattern's
-point is that the weights are code, so the integration step needs its own weight vector
-(security weighted higher than performance for a `high`-risk unit) and a single number in
-`meta.json.panel`, kept alongside the per-dimension scores so a bad run can be traced to a
-weight rather than guessed at.
-
-**G4 — `unit_independence` asks the dependency question for every pair.** `shared_dependency`
-is read only after `shared_files` clears, but it is *asked* always — which is correct
-speculative fan-out and should stay. What is missing is the reverse: a pair with shared
-files never reaches the dependency answer, so the recorded `detail` for that pair contains
-an answer nobody read. `explain()` reports it as if it mattered. Either drop unread answers
-from `detail`, or mark them `read: false`, so the calibration pass does not regress a
-dependency threshold against answers that never influenced a decision.
-
+This is the one place the pipeline can catch a unit whose diff turned out to touch more than
+its title implied. The reviewer's "risk tag looks wrong" finding is the same signal
+delivered late and by impression; a merged-diff score makes it a number.
 
 ## 4. What not to change
 
@@ -156,6 +161,13 @@ dependency threshold against answers that never influenced a decision.
   `tools/jev.mjs` shape is the only one that works, and it leaves the prompt cache intact.
 - Do not let an LLM read a probability and decide. Every finding above keeps the verdict
   in `DECIDERS`; the LLM builds state and reports what the script printed.
+- Do not let a prompt inherit a sibling's output format by reference. N4 is the case: "same
+  format as the per-unit reviewer" was correct until the reviewer's format changed. N5's test
+  now catches the phrasing, but it cannot see a prompt whose stated format is internally
+  wrong; that half is still manual review.
+- Do not assume the N5 test makes a prompt correct. It proves a prompt states its own line,
+  not that the line it states matches `REVIEW_TOP_LEVEL`, the dimension names, or the decider
+  reading it. A prompt that agrees with itself and disagrees with the code passes the suite.
 - Do not collapse the band to a single threshold. The three-way split, with `review` as
   its own outcome, is what the factory's gates rely on: a mid-band answer must reach a
   human, never a guess.
