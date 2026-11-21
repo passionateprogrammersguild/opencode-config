@@ -1,6 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import { decide, presets, read, noulConfidence, explain, reviewWeights, REVIEW_DIMENSIONS } from '../../tools/jev.mjs';
+import {
+  decide,
+  presets,
+  read,
+  noulConfidence,
+  explain,
+  reviewWeights,
+  floorFor,
+  CONFIDENCE_FLOORS,
+  presetState,
+  REVIEW_DIMENSIONS,
+  requestBody,
+} from '../../tools/jev.mjs';
 const noul = (p) => ({ type: 'noul', noul: p });
+const score = (value, confidence = 1) => ({ type: 'score', score: value, confidence });
 
 describe('presets', () => {
   it('builds one Noul per criterion for the adequacy gate', () => {
@@ -389,8 +402,144 @@ describe('artifact_batch', () => {
   });
 });
 
-describe('unit_independence — unread answers', () => {
-  // G4: shared files settle the pair, so the dependency answer never influenced
+describe('confidence floors', () => {
+  // One floor for the whole script made a merge read as settled as a planning
+  // read, even though the merge is the last chance to catch a grown diff.
+  it('demands a clearer merge read than a panel read', () => {
+    expect(CONFIDENCE_FLOORS.merge_risk).toBeGreaterThan(CONFIDENCE_FLOORS.review_panel);
+    expect(CONFIDENCE_FLOORS.merge_risk).toBeGreaterThan(floorFor('risk_score'));
+  });
+
+  it('reads an unnamed preset against the documented default', () => {
+    expect(floorFor('no_such_preset')).toBe(CONFIDENCE_FLOORS.review_panel);
+  });
+
+  // The split that makes the table worth having: 0.6 clears the panel floor
+  // (0.5) and fails the merge floor (0.65).
+  it('settles a panel at 0.6 but not a merge', () => {
+    const panel = decide('review_panel', {
+      spec_compliance: score(1),
+      code_health: score(1),
+      security: score(1),
+      performance: score(1),
+    }, { risk: 'normal' });
+    expect(panel.dimensions.every((d) => d.settled)).toBe(true);
+    expect(panel.composite).toBeCloseTo(1 / 3);
+
+    expect(decide('merge_risk', { risk: score(1, 0.6) })).toBe('review');
+    expect(decide('merge_risk', { risk: score(1, 0.7) })).toBe('elevated');
+  });
+
+  // The recorded detail must agree with the decider about which floor applied.
+  it('explains a merge read against the merge floor', () => {
+    const detail = explain('merge_risk', { risk: score(1, 0.6) });
+    expect(detail.risk).toMatchObject({ band: 'unsure', p: 1, confidence: 0.6 });
+    expect(detail.risk.margin).toBeCloseTo(0.6 - floorFor('merge_risk'));
+    expect(explain('merge_risk', { risk: score(1, 0.7) }).risk.band).toBe('settled');
+  });
+});
+
+describe('merge_risk', () => {
+  it('asks the same three levels as the planning read', () => {
+    const { questions } = presets.merge_risk({ diffstat: '1 file changed' });
+    expect(Object.keys(questions)).toEqual(['risk']);
+    expect(questions.risk.criteria).toHaveLength(3);
+  });
+
+  // The merged diff is scored on its own; the planned number would anchor it.
+  it('excludes the planned score from the state the model reads', () => {
+    expect(presetState('merge_risk')).not.toContain('planned_score');
+    expect(presetState('merge_risk')).toContain('diffstat');
+  });
+
+  it('reads a contained merged diff as normal', () => {
+    expect(decide('merge_risk', { risk: score(0.2) })).toBe('normal');
+  });
+
+  it('sends a merged read below the merge floor to review', () => {
+    expect(decide('merge_risk', { risk: score(2.4, 0.55) })).toBe('review');
+  });
+});
+
+describe('merge_delta', () => {
+  // No questions: both numbers are already in the supervisor's hands.
+  it('asks nothing and decides from state alone', () => {
+    expect(Object.keys(presets.merge_delta({}).questions)).toEqual([]);
+  });
+
+  it('escalates when the merged band climbed', () => {
+    const result = decide('merge_delta', {}, {
+      planned_score: 0.2,
+      merged_score: 0.8,
+      merged_confidence: 0.9,
+    });
+    expect(result).toMatchObject({
+      planned_decision: 'normal',
+      decision: 'elevated',
+      escalate: true,
+    });
+    expect(result.delta).toBeCloseTo(0.6);
+  });
+
+  it('does not escalate a flat read below the band', () => {
+    const result = decide('merge_delta', {}, {
+      planned_score: 0.1,
+      merged_score: 0.2,
+      merged_confidence: 0.9,
+    });
+    expect(result).toMatchObject({ decision: 'normal', escalate: false });
+  });
+
+  it('escalates a full-band delta', () => {
+    const result = decide('merge_delta', {}, {
+      planned_score: 0.4,
+      merged_score: 1.4,
+      merged_confidence: 0.9,
+    });
+    expect(result.delta).toBeCloseTo(1);
+    expect(result.escalate).toBe(true);
+  });
+
+  // An unsettled merged read is never a guess in either direction.
+  it('escalates and reviews an unsettled merged read', () => {
+    const result = decide('merge_delta', {}, {
+      planned_score: 0.1,
+      merged_score: 0.2,
+      merged_confidence: 0.6,
+    });
+    expect(result).toMatchObject({ decision: 'review', escalate: true });
+  });
+
+  it('escalates when the planned band is review', () => {
+    const result = decide('merge_delta', {}, {
+      planned_score: undefined,
+      merged_score: 0.2,
+      merged_confidence: 0.9,
+    });
+    expect(result).toMatchObject({ planned_decision: 'review', decision: 'review', escalate: true });
+  });
+
+  it('escalates when the merged score is not a number', () => {
+    const result = decide('merge_delta', {}, {
+      planned_score: 0.1,
+      merged_score: undefined,
+      merged_confidence: 0.9,
+    });
+    expect(result).toMatchObject({ decision: 'review', escalate: true });
+    expect(result.delta).toBeUndefined();
+  });
+
+  it('does not escalate a merged read that dropped a band', () => {
+    const result = decide('merge_delta', {}, {
+      planned_score: 1.2,
+      merged_score: 0.2,
+      merged_confidence: 0.9,
+    });
+    expect(result).toMatchObject({ planned_decision: 'elevated', decision: 'normal', escalate: false });
+  });
+});
+
+describe('unit_independence — unread answers', () => {  // G4: shared files settle the pair, so the dependency answer never influenced
   // the decision and must not be presented as if it had.
   it('marks the dependency answer unread when files settle the pair', () => {
     const detail = explain('unit_independence', {
@@ -406,6 +555,27 @@ describe('unit_independence — unread answers', () => {
       pair_0_shared_dependency: noul(0.9),
     });
     expect(detail.pair_0_shared_dependency.read).toBeUndefined();
+  });
+});
+
+describe('transport — request envelope', () => {
+  // The decisions API accepts one shape: `{ model, state, questions }`. Both
+  // request paths spread the question set beside `state` instead of nesting it,
+  // which the API rejected with a 400 on every preset. Unit tests never saw it
+  // because they call `decide()`/`presets.*` directly and build no body.
+  it('nests the question set under `questions`', () => {
+    const { questions } = presets.risk_score({ title: 'x' });
+    const body = requestBody({ title: 'x' }, questions);
+    expect(Object.keys(body).sort()).toEqual(['questions', 'state']);
+    expect(body.state.title).toBe('x');
+    expect(Object.keys(body.questions)).toEqual(['risk']);
+  });
+
+  it('does not leak a question id to the top level', () => {
+    const { questions } = presets.review_panel({ risk: 'normal' });
+    const body = requestBody({ risk: 'normal' }, questions);
+    expect(body).not.toHaveProperty('spec_compliance');
+    expect(body.questions.spec_compliance.type).toBe('score');
   });
 });
 

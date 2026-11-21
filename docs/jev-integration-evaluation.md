@@ -8,7 +8,7 @@ under `~/.opencode/factory/runs`.
 Status: this records a completed remediation. §1 states what is wired now. §2 records each
 finding and what closed it, the three notes (N1–N3) raised in the follow-up pass, the four
 second-pass gaps (G1–G4), and the two notes that followed (N4, out of closing N3; N5, out of
-closing N4). §3 lists the single item still open.
+closing N4). §3 records the final open item — merge-time `risk_score` — now resolved.
 
 ## 1. What is wired
 
@@ -22,7 +22,8 @@ closing N4). §3 lists the single item still open.
 | `agents/orchestrator.md` evidence gate | `jev.mjs --preset artifact_batch` over `items[]`, before the judge | fan-out: every criterion's artifact in one request; a clear no is `unverifiable` with no judge call |
 | `agents/factory.md` §5.5 and `agents/factory/reviewer.md` | `jev.mjs --preset review_panel` over `spec_excerpt`, `diffstat`, `findings`, `risk` | composite scoring: four Scores in one request, normalised by `REVIEW_TOP_LEVEL` and weighted by the unit's risk vector in code |
 | `agents/factory.md` §5.5 step 4 | `jev.mjs --preset panel_composite` over `panel_delta` | composite scoring at run level: per-panel weights, one accept/review/reject line shared with the per-unit panel |
-| `agents/factory.md` run record | `meta.json.jev`, `.units_independence`, `.units_risk` | calibration: raw answers plus per-answer `detail` (`band`, `p`, `margin`, `confidence`) persisted per run |
+| `agents/factory.md` §5.6 | `jev.mjs --preset merge_risk` on the merged diff, then `--preset merge_delta` | delta routing: the merged read never sees the planned score; `merge_delta` escalates on a climbed band, a full-band delta, or an unsettled read |
+| `agents/factory.md` run record | `meta.json.jev`, `.units_independence`, `.units_risk`, `.merge_risk` | calibration: raw answers plus per-answer `detail` (`band`, `p`, `margin`, `confidence`) persisted per run |
 | `tools/jev.mjs` | per-question thresholds (`SCREEN`, `HIGH`, `GATE`, `LOW`), exit codes `2/3/4`, bounded retry | probability routing: the cost of a false yes sets the bar per action |
 | `tools/checkModels.mjs` | `POST /api/alpha/decisions` probe | correct: decisions models are absent from `/models` |
 | `rules/cache-hygiene.md` | out-of-band call through `tools/jev.mjs` | correct: keeps Jev off the chat surface |
@@ -131,29 +132,40 @@ without the suite naming the file and line. Three parts matter:
 - It is the one test in the suite whose subject is a prompt, which is why it lives beside the
   prompts rather than in `tests/tools`.
 
-This closes the detectable half. The half it cannot reach is a prompt whose stated format is
+This closes the detectable half. The half it could not reach is a prompt whose stated format is
 internally wrong — a single `Score:` line labelled with the wrong dimension, or a scale that
 disagrees with `REVIEW_TOP_LEVEL`. That is a consistency question between two files that both
-parse fine, and it stays where N3 left it: manual review, because no test can tell a wrong
-sentence from a different one.
+parse fine, so it needed a different test: one that reads the `Score:` lines and compares them
+to the constants the decider reads. That test shipped with U2 — it parses every `Score:` line
+against `REVIEW_DIMENSIONS` and `REVIEW_TOP_LEVEL`, asserts each prompt's ownership, and carries
+negative cases so the check is proven to fire. The "manual review" caveat below is what this
+replaced.
 
-## 3. What is still open
+## 3. Merge-time `risk_score` — resolved
 
-### Merge-time `risk_score`
+Risk was scored at planning time and never re-read before merge, even though the artifact
+that would settle it — the diff — only exists then. This was the last open item.
 
-Risk is scored at planning time and never re-read before merge, even though the artifact
-that would settle it — the diff — only exists then. This is the one open item.
+**What shipped.** `PRESETS.merge_risk` asks the same three Score levels as `risk_score` on the
+merged diff. Its API state excludes `planned_score` on purpose: a model shown the number it is
+meant to challenge tends to return it. `PRESETS.merge_delta` is the comparison, and it asks no
+questions — its input is `{ planned_score, merged_score, merged_confidence }` and its output
+`{ decision, planned_decision, delta, escalate }`. The arithmetic lives in `DECIDERS.merge_delta`,
+so no LLM ever compares the two numbers.
 
-**Fix shape.** A `risk_score` call in the integration step on the merged diff, with a
-`HIGH`-style band and a higher `CONFIDENCE_FLOOR` than the planning call, routed on the
-delta rather than the absolute value: `merged_score > planned_score` by more than one band
-escalates to the full panel even when the absolute score is still `elevated`. The docs make
-the rule concrete — thresholds scale with the cost of being wrong, and the merge has more
-at stake than the plan.
+**The delta rule as shipped.** `escalate` is true when the merged band is higher than the
+planned band, when the delta crosses a full band (`RISK_BAND_WIDTH = 1`), or when the merged
+read did not settle against `CONFIDENCE_FLOORS.merge_risk` (0.65, above the planning floor of
+0.5). An unsettled read always returns `escalate: true` and decision `review` — never a guess in
+either direction. A dropped band is recorded as a note and does not de-escalate: escalation is
+upward only. `agents/factory.md` §5.6 routes on `escalate` and records the pair under the
+additive `meta.json.merge_risk` key, leaving `units_risk` (the planning read) unchanged so the
+delta stays reconstructable.
 
-This is the one place the pipeline can catch a unit whose diff turned out to touch more than
-its title implied. The reviewer's "risk tag looks wrong" finding is the same signal
-delivered late and by impression; a merged-diff score makes it a number.
+This is the one place the pipeline catches a unit whose diff turned out to touch more than its
+title implied. The reviewer's "risk tag looks wrong" finding is the same signal delivered late
+and by impression; a merged-diff score makes it a number, and the delta makes the number a
+decision.
 
 ## 4. What not to change
 
@@ -163,11 +175,12 @@ delivered late and by impression; a merged-diff score makes it a number.
   in `DECIDERS`; the LLM builds state and reports what the script printed.
 - Do not let a prompt inherit a sibling's output format by reference. N4 is the case: "same
   format as the per-unit reviewer" was correct until the reviewer's format changed. N5's test
-  now catches the phrasing, but it cannot see a prompt whose stated format is internally
-  wrong; that half is still manual review.
-- Do not assume the N5 test makes a prompt correct. It proves a prompt states its own line,
-  not that the line it states matches `REVIEW_TOP_LEVEL`, the dimension names, or the decider
-  reading it. A prompt that agrees with itself and disagrees with the code passes the suite.
+  catches the phrasing *and* checks each stated `Score:` line against `REVIEW_DIMENSIONS` and
+  `REVIEW_TOP_LEVEL`, so a prompt that disagrees with the code now fails the suite.
+- Do not assume the N5 test makes a prompt correct. It proves a prompt's `Score:` lines name a
+  known dimension on the decider's scale, and that each prompt states only the dimensions it
+  owns. It cannot read how an evaluator *reaches* its score, or whether its findings justify
+  it — that remains prose and stays with the reviewer.
 - Do not collapse the band to a single threshold. The three-way split, with `review` as
   its own outcome, is what the factory's gates rely on: a mid-band answer must reach a
   human, never a guess.
@@ -175,3 +188,13 @@ delivered late and by impression; a merged-diff score makes it a number.
   interchangeable — one unmeasurable criterion is a block, and averaging would let a plan
   buy its way past a missing goal. The additive rule belongs in the reviewer, where
   dimensions are genuinely independent.
+- Do not read a Noul's `confidence` as a calibrated probability. A Noul answer has no
+  confidence field of its own; `noulConfidence(p) = |2p - 1|` (see `tools/jev.mjs`) is a
+  *separation* number that puts it on the same 0..1 scale as a Score or Choice so one
+  comparable value can be recorded per answer. At `p = 1` it is 1 because the Noul is
+  maximally clear, not because it is 100% likely to be right; at `p = 0.5` it is 0 because
+  the question has no answer, not because the model is unconfident. `meta.json.jev.detail[]`
+  stores it as `confidence` for Noul presets, so a calibration pass must not compare or
+  average it against a Score or Choice `confidence` — a classifier that separates cleanly
+  and is often wrong still prints a high number here. Tune Noul thresholds against the
+  band decisions they produced, not against this value.

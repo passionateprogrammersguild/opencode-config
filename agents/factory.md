@@ -158,6 +158,13 @@ Routing may degrade this way; a gate may not — a gate whose model is unavailab
   `review` (an unsettled Score) means the unit is `high` — an unsettled risk score is not
   a licence to skip the panel. Keep the raw score, confidence and decision in
   `meta.json.units_risk`.
+
+  "Unsettled" is a confidence floor, and the floor is per preset, not one global number:
+  `risk_score` reads against the default 0.5, while the merge-stage re-read (`merge_risk`,
+  §5.6) demands 0.65. The same 0.6 confidence is settled at planning time and unsettled at
+  merge, because unwinding a merged diff costs more than escalating a plan. Never reimplement
+  the comparison from the printed number: read the `decision` the script returned, which
+  already applied the floor for that preset and recorded it in `detail`.
 - Risk decides the review panel, not just the frontmatter tag:
   - `normal` → `factory/reviewer` alone.
   - `elevated` → `factory/reviewer` plus `factory/evaluator-security`.
@@ -298,6 +305,60 @@ stay visible and adjustable instead of living in a reviewer's prose.
 Findings never override a composite downward: a clean findings list next to a `reject` is a
 disagreement to surface to the user, not a licence to merge.
 
+## 5.6 Merge-stage risk re-read (every unit that merged)
+
+Risk is scored at planning time from a title and a file list. The artifact that settles it —
+the diff — only exists after the unit is implemented, and a unit can grow past what its title
+implied. This stage re-reads risk on the merged diff and routes on the **delta**, never on the
+absolute number: an `elevated` merge of an `elevated` plan is not news, and an `elevated`
+merge of a `normal` plan is.
+
+1. **Re-score the merged diff.**
+
+   ```json
+   { "diffstat": "<git diff --stat against the merge base>",
+     "changed_files": ["<paths the unit actually changed>"],
+     "affected_files": ["<paths the spec claimed>"],
+     "goal": "<unit goal>" }
+   ```
+
+   `node ~/.config/opencode/tools/jev.mjs --preset merge_risk < merged.json`
+
+   Do **not** put the planned score in this state. The preset excludes it on purpose: a
+   model shown the number it is meant to challenge tends to return it. This read is held to
+   a higher confidence floor (0.65) than the planning read, so a `review` here means the
+   merged diff could not be read clearly — treat it as escalate, not as settled.
+2. **Compare the two reads in code.**
+
+   ```json
+   { "planned_score": 0.4, "merged_score": 1.4, "merged_confidence": 0.9 }
+   ```
+
+   `node ~/.config/opencode/tools/jev.mjs --preset merge_delta < delta.json`
+
+   The preset asks no questions. It returns `{ decision, planned_decision, delta, escalate }`
+   and exists so the comparison is never an LLM's impression of two numbers.
+3. **Route on `escalate` only.**
+   - `escalate: false` → the merged risk is within the planned band. Continue the merge.
+   - `escalate: true` → the merged band climbed, the delta crossed a full band, or the merged
+     read did not settle. Reopen the unit at the escalated band: run the panel §5.5 would have
+     run for that band (§2), and surface it to the user with both scores and the delta. Never
+     merge on `escalate: true` without the user seeing it.
+   - A dropped band (`escalate: false`, merged below planned) is recorded, not celebrated:
+     escalation is upward only, and a de-escalated plan is a note for the run record, not a
+     licence to skip anything.
+4. **Record it under `meta.json.merge_risk`**, one entry per merged unit:
+
+   ```json
+   { "unit_id": "002", "planned_score": 0.4, "merged_score": 1.4,
+     "merged_confidence": 0.9, "planned_decision": "normal", "decision": "elevated",
+     "delta": 1, "escalate": true, "detail": { "risk": { "band": "settled", "p": 1.4, "margin": 0.25, "confidence": 0.9 } } }
+   ```
+
+   The key is additive: `units_risk` still holds the planning read, unchanged. Both halves are
+   needed to reconstruct a delta after the fact, which is why the planning entry is not
+   overwritten.
+
 ## 6. Board and reporting
 
 Rewrite `~/.opencode/specs/BOARD.md` at EVERY state change — a single table: id,
@@ -362,6 +423,11 @@ in exactly one state folder under a `<topic>/` subfolder. YAML frontmatter + Mar
       "units_risk": [
         { "id": "001", "risk_score": 0.4, "confidence": 0.93, "decision": "normal" }
       ],
+      "merge_risk": [
+        { "unit_id": "001", "planned_score": 0.4, "merged_score": 1.4, "merged_confidence": 0.9,
+          "planned_decision": "normal", "decision": "elevated", "delta": 1, "escalate": true,
+          "detail": { "risk": { "band": "settled", "p": 1.4, "margin": 0.25, "confidence": 0.9 } } }
+      ],
       "models": { "supervisor": "...", "implementor": "..." },
       "units": 3,
       "plan_edits": 1,
@@ -400,6 +466,10 @@ in exactly one state folder under a `<topic>/` subfolder. YAML frontmatter + Mar
   single scheduling `decision` they rolled up to. Empty for a one-unit plan.
 - `units_risk`: one entry per unit from `--preset risk_score` — the raw `risk_score`,
   its `confidence`, and the mapped `decision` (`normal | elevated | high`).
+- `merge_risk`: one entry per merged unit from `--preset merge_risk` then `merge_delta` —
+  the planned and merged scores, the merged read's `confidence` and per-answer `detail`,
+  both band decisions, the `delta`, and `escalate`. Additive to `units_risk`, which keeps
+  the planning read unchanged; the pair is what makes the delta reconstructable later.
 - `plan_edits`: substantive changes the user demanded at the plan gate.
 - `blocked_count`: BLOCKED notes written into spec findings logs across all units.
 - `fix_cycles`: total implementor re-invocations triggered by reviewer findings.

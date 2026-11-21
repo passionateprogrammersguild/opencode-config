@@ -39,6 +39,13 @@ const band = (p, t = BAND) => (p >= t.yes ? 'yes' : p <= t.no ? 'no' : 'unsure')
 
 // A Noul has no confidence field: |2p - 1| puts it on the same 0..1 scale as a
 // Choice or Score so callers can record one comparable number per answer.
+//
+// It is a *separation* number, not a calibrated probability. At p = 1 it is 1
+// because the Noul is maximally clear, not because it is 100% likely to be
+// right; at p = 0.5 it is 0 because the question has no answer, not because the
+// model is 0% confident. Do not compare this value to a Score or Choice
+// `confidence` in a calibration pass, and do not average the two: a classifier
+// that separates cleanly and is often wrong still scores 0.9 here.
 export const noulConfidence = (p) => Math.abs(2 * p - 1);
 
 // One read per answer: the band, the raw probability, and how far it sat from the
@@ -71,9 +78,20 @@ const GATE = { yes: 0.85, no: 0.25 };  // pass needs a clear yes; block needs a 
 const SCREEN = { yes: 0.6, no: 0.2 };
 const LOW = BAND;                      // acting here costs only time
 // Score answers report their own confidence; below this the answer is unsettled
-// and goes to a person. Kept as one constant so the decider and the recorded
-// `detail` cannot disagree about what "settled" meant.
-const CONFIDENCE_FLOOR = 0.5;
+// and goes to a person. One floor per read, not one floor for the whole script:
+// a merge read happens after the work is done and costs more to unwind, so it
+// demands a clearer answer than a planning read that still has a review panel
+// ahead of it. Kept as one table so the decider and the recorded `detail` cannot
+// disagree about what "settled" meant, for the same preset.
+export const CONFIDENCE_FLOORS = {
+  review_panel: 0.5,   // four dimensions; one unsettled dimension voids the composite
+  merge_risk: 0.65,    // the diff is the last chance to catch a unit that grew
+};
+// Any preset not named above reads a Score against this, so the table can grow
+// without a preset silently losing its floor.
+export const DEFAULT_CONFIDENCE_FLOOR = 0.5;
+
+export const floorFor = (preset) => CONFIDENCE_FLOORS[preset] ?? DEFAULT_CONFIDENCE_FLOOR;
 
 // The reviewer's four dimensions, one Score each, answered in one request and
 // combined here. Weight vectors are code, per the composite-scoring pattern, so
@@ -274,12 +292,41 @@ const PRESETS = {
   risk_score: {
     state: ['title', 'affected_files', 'goal'],
     questions: () => ({
-      risk: score('How risky is `title` to merge unreviewed?', [
-        { what: 'Contained: additive, covered by tests, easy to revert' },
-        { what: 'Elevated: touches shared code, config, or a public contract' },
-        { what: 'High: auth, payments, migrations, or something hard to undo' },
-      ]),
+      questions: {
+        risk: score('How risky is `title` to merge unreviewed?', [
+          { what: 'Contained: additive, covered by tests, easy to revert' },
+          { what: 'Elevated: touches shared code, config, or a public contract' },
+          { what: 'High: auth, payments, migrations, or something hard to undo' },
+        ]),
+      },
     }),
+  },
+
+  // The same three levels asked again, on the artifact that settles them. The
+  // state deliberately excludes the planned score: a model shown the number it
+  // is meant to challenge tends to return it. The comparison is `merge_delta`'s
+  // job, in code, on two numbers the supervisor already holds.
+  merge_risk: {
+    state: ['diffstat', 'changed_files', 'affected_files', 'goal'],
+    questions: () => ({
+      questions: {
+        risk: score('How risky is the merged diff in `diffstat` to accept as-is?', [
+          { what: 'Contained: additive, covered by tests, easy to revert' },
+          { what: 'Elevated: touches shared code, config, or a public contract' },
+          { what: 'High: auth, payments, migrations, or something hard to undo' },
+        ]),
+      },
+    }),
+  },
+
+  // No questions, like `panel_composite`: the delta is arithmetic. Input is
+  // `{ planned_score, merged_score, merged_confidence }`; output is
+  // `{ decision, planned_decision, delta, escalate }`. `escalate` is true when
+  // the merged band climbed, when the delta is a full band, or when the merged
+  // read did not settle — never a guess in either direction.
+  merge_delta: {
+    state: ['planned_score', 'merged_score', 'merged_confidence'],
+    questions: () => ({ questions: {} }),
   },
 };
 
@@ -298,10 +345,10 @@ export const presetState = (name) => PRESETS[name]?.state ?? [];
 // A dimension is settled when its Score clears the confidence floor. Normalising
 // by the top level puts every dimension on one 0..1 scale, so a weight means the
 // same thing whichever question it multiplies.
-function panelScores(answers) {
+function panelScores(answers, floor = floorFor('review_panel')) {
   return REVIEW_DIMENSIONS.map((dimension) => {
     const answer = answers?.[dimension];
-    const settled = typeof answer?.score === 'number' && (answer.confidence ?? 0) >= CONFIDENCE_FLOOR;
+    const settled = typeof answer?.score === 'number' && (answer.confidence ?? 0) >= floor;
     return {
       dimension,
       settled,
@@ -315,8 +362,8 @@ function panelScores(answers) {
 // Composite in 0..1 where 0 is clean and 1 is as bad as every dimension allows.
 // An unsettled dimension makes the composite undefined rather than averaging a
 // guess into it: a panel that could not read a score has no verdict.
-export function compositeScores(answers, weights = reviewWeights('normal')) {
-  const dimensions = panelScores(answers);
+export function compositeScores(answers, weights = reviewWeights('normal'), floor = floorFor('review_panel')) {
+  const dimensions = panelScores(answers, floor);
   const composite = dimensions.every((d) => d.settled)
     ? dimensions.reduce((sum, d) => sum + weights[d.dimension] * d.normalised, 0)
     : undefined;
@@ -325,6 +372,40 @@ export function compositeScores(answers, weights = reviewWeights('normal')) {
 
 const ACCEPT_BELOW = 1 / 3;
 const REJECT_ABOVE = 2 / 3;
+
+// The risk scale has three levels, so one band is one point: `normal|elevated`
+// meet at 0.5 and `elevated|high` at 1.5. The boundaries are named once so the
+// planning read, the merge read and the delta comparison cannot drift apart.
+const RISK_BANDS = ['normal', 'elevated', 'high'];
+const RISK_BAND_WIDTH = 1;
+
+export function riskBandFromScore(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'review';
+  if (value < 0.5) return 'normal';
+  if (value < 1.5) return 'elevated';
+  return 'high';
+}
+
+const numericScore = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+
+// A delta needs both numbers to mean anything: one side missing is not a zero.
+function scoreDelta(state) {
+  const merged = numericScore(state?.merged_score);
+  const planned = numericScore(state?.planned_score);
+  return merged === undefined || planned === undefined ? undefined : merged - planned;
+}
+
+const mergeSettled = (state) => (state?.merged_confidence ?? 0) >= floorFor('merge_risk');
+
+const bandClimbed = (merged, planned) => RISK_BANDS.indexOf(merged) > RISK_BANDS.indexOf(planned);
+
+// A Score answer is settled only above the floor for the preset that reads it.
+// An unsettled answer is `review`, never the band its number would have picked.
+function riskBand(answer, floor) {
+  if (typeof answer?.score !== 'number') return 'review';
+  if ((answer.confidence ?? 0) < floor) return 'review';
+  return riskBandFromScore(answer.score);
+}
 
 // One line for both the per-unit panel and the run-level composite, so a unit
 // and a run cannot disagree about what "accept" meant.
@@ -417,8 +498,9 @@ const DECIDERS = {
   // `decision` is the same `panelDecision` line the run-level composite uses: one
   // panel must not be able to call a composite `accept` that a run would `review`.
   review_panel(answers, state) {
-    const result = compositeScores(answers, reviewWeights(state?.risk));
-    return { ...result, decision: panelDecision(result.composite) };
+    const floor = floorFor('review_panel');
+    const result = compositeScores(answers, reviewWeights(state?.risk), floor);
+    return { ...result, floor, decision: panelDecision(result.composite) };
   },
 
   // Cross-panel combination (G3). Each entry is { composite, weight }, so one
@@ -444,12 +526,31 @@ const DECIDERS = {
 
   // A Score answer's position is `score`; confidence says whether it is settled.
   risk_score(answers) {
-    const answer = answers?.risk;
-    if (typeof answer?.score !== 'number') return 'review';
-    if ((answer.confidence ?? 0) < CONFIDENCE_FLOOR) return 'review';
-    if (answer.score < 0.5) return 'normal';
-    if (answer.score < 1.5) return 'elevated';
-    return 'high';
+    return riskBand(answers?.risk, floorFor('risk_score'));
+  },
+
+  // The merge read asks the same three levels of the merged diff. It shares the
+  // band mapping with risk_score on purpose: the delta between the two is only
+  // meaningful if both sides speak the same scale.
+  merge_risk(answers) {
+    return riskBand(answers?.risk, floorFor('merge_risk'));
+  },
+
+  // Arithmetic over state only. The planned score anchors the model if it is in
+  // a state the model reads, so the comparison happens here instead: the caller
+  // sends both numbers, and `escalate` is the one field the supervisor routes on.
+  merge_delta(_answers, state) {
+    const planned = riskBandFromScore(state?.planned_score);
+    const merged = riskBandFromScore(state?.merged_score);
+    const delta = scoreDelta(state);
+    const unsettled = merged === 'review' || planned === 'review' || !mergeSettled(state);
+    if (unsettled) return { planned_decision: planned, decision: 'review', delta, escalate: true };
+    return {
+      planned_decision: planned,
+      decision: merged,
+      delta,
+      escalate: bandClimbed(merged, planned) || delta >= RISK_BAND_WIDTH,
+    };
   },
 };
 
@@ -495,31 +596,29 @@ function markUnreadDependencies(answers, detail) {
 }
 
 function explainOne(preset, id, answer) {
-  if (typeof answer?.score === 'number') return readScore(answer, CONFIDENCE_FLOOR);
+  if (typeof answer?.score === 'number') return readScore(answer, floorFor(preset));
   return read({ [id]: answer }, id, thresholdFor(preset, id));
 }
 
 // Read each answer against the band its decider actually used. Reporting every
 // answer against one pair would make the recorded margin disagree with the
 // verdict, and margin is the value a calibration pass compares to outcomes.
-function thresholdFor(preset, id) {
-  if (preset === 'tier_routing') {
-    if (id === 'needs_decomposition') return SCREEN;
-    if (id === 'single_concern') return LOW;
-    return HIGH;
-  }
-  if (preset === 'adequacy') return GATE;
+const ANSWER_THRESHOLDS = {
+  tier_routing: { needs_decomposition: SCREEN, single_concern: LOW, default: HIGH },
+  adequacy: { default: GATE },
   // The batch screen asks the same question as the single screen, per criterion,
   // so it must report against the same band its decider used.
-  if (preset === 'artifact_batch') return HIGH;
-  // review_panel answers are Scores, so explainOne routes them through readScore
-  // and never reaches here; the branch is named so a future non-Score addition
-  // does not silently inherit HIGH.
-  if (preset === 'review_panel') return CONFIDENCE_FLOOR;
-  // panel_composite has no answers of its own; the composite is arithmetic over
-  // state.panel_delta and is reported by the decider, not by explain().
-  if (preset === 'panel_composite') return CONFIDENCE_FLOOR;
-  return HIGH;
+  artifact_batch: { default: HIGH },
+};
+// Presets whose answers are Scores or arithmetic: the recorded value is the
+// confidence floor, not a band. `explainOne` routes a Score through `readScore`
+// and never reaches this table; the entry keeps a future non-Score addition from
+// silently inheriting HIGH.
+const FLOOR_THRESHOLDS = new Set([...Object.keys(CONFIDENCE_FLOORS), 'panel_composite', 'merge_delta']);
+
+function thresholdFor(preset, id) {
+  if (FLOOR_THRESHOLDS.has(preset)) return floorFor(preset);
+  return ANSWER_THRESHOLDS[preset]?.[id] ?? ANSWER_THRESHOLDS[preset]?.default ?? HIGH;
 }
 
 // ---------------------------------------------------------------------------
@@ -556,6 +655,13 @@ export const openrouterKey = apiKey;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The decisions API takes one envelope: `{ model, state, questions }`. Spreading
+// a question set at the top level put the question ids beside `state`, and the
+// API rejected that body with a 400 on every preset — the tests never caught it
+// because they call `decide()` and `presets.*` directly and never build a body.
+// `tools/checkModels.mjs` has always sent the correct shape; this is the same one.
+export const requestBody = (state, questions) => ({ state, questions });
+
 // One bounded retry with backoff on the two transient failure classes. A locked
 // sqlite or a blip should not turn into a blocked run; a real model failure should.
 async function post(body) {
@@ -590,7 +696,8 @@ async function readStdin() {
 // back with the follow-up answered in a second call, so the cheap screen never
 // pays for the expensive questions.
 async function runFollowUp(preset, state, first, out) {
-  const second = await post({ state, ...PRESETS[preset].followUp().questions });
+  const { questions } = PRESETS[preset].followUp();
+  const second = await post(requestBody(state, questions));
   out.followup = { answers: second.answers, detail: explain(preset, second.answers) };
   out.decision = decide(preset, second.answers, state);
   out.answers = { ...first.answers, ...second.answers };
@@ -631,7 +738,7 @@ export async function main() {
     return;
   }
 
-  const first = await post({ state, ...questionSet });
+  const first = await post(requestBody(state, questionSet));
   const out = {
     model: first.model,
     preset,
