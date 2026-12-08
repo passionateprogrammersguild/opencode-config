@@ -1,0 +1,312 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "openrouter/anthropic/claude-haiku-5.5",
+  "default_agent": "build",
+  "plugins": [
+    {
+      "package": "@devtheops/opencode-plugin-otel",
+      "options": {
+        "enabled": true,
+        "endpoint": "http://localhost:4318",
+        "protocol": "http/protobuf"
+      }
+    },
+    "@rizal72/oc-git",
+    "@rizal72/oc-ponytail-widget",
+    "./plugins"
+  ],
+  "permissions": [
+    {
+      "action": "read",
+      "resource": "**/.env*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "~/.ssh/*",
+      "effect": "deny"
+    },
+    {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "ask"
+    },
+    {
+      "action": "external_directory",
+      "resource": "~/.opencode/plan/**",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "~/.opencode/specs/**",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git status *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git diff *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git log *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "dotnet build *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "dotnet test *",
+      "effect": "allow"
+    },
+    {
+      "action": "edit",
+      "resource": "~/.opencode/plan/**",
+      "effect": "allow"
+    },
+    {
+      "action": "edit",
+      "resource": "~/.local/share/opencode/worktree/**",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "~/.local/share/opencode/worktree/**",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git push *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git reset --hard *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "curl *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "wget *",
+      "effect": "deny"
+    },
+    {
+      "action": "playwright_*",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "shellwright_*",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "webfetch",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "websearch",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "webfetch",
+      "resource": "https://www.greptile.com/docs/*",
+      "effect": "allow"
+    },
+    {
+      "action": "webfetch",
+      "resource": "https://openrouter.ai/*",
+      "effect": "allow"
+    },
+    {
+      "action": "webfetch",
+      "resource": "https://docs.typesafe.ai/*",
+      "effect": "allow"
+    }
+  ],
+  "policies": [
+    {
+      "action": "tool.use",
+      "resource": "shell:git push --force*",
+      "effect": "deny"
+    },
+    {
+      "action": "tool.use",
+      "resource": "shell:git push -f*",
+      "effect": "deny"
+    }
+  ],
+  "instructions": [
+    "~/.config/opencode/rules/cache-hygiene.md",
+    "~/.config/opencode/rules/spec-handoff.md",
+    "FACTORY-STANDARDS.md"
+  ],
+  "experimental": {
+    "todo": true,
+    "subagent_depth": 2
+  },
+  "watcher": {
+    "ignore": [
+      ".opencode/worktrees/**",
+      "**/*.tmp.*",
+      "**/*.old.*"
+    ]
+  },
+  "warming": {
+    "interval": "4 minutes",
+    "duration": "30 minutes"
+  },
+  "tool_output": {
+    "max_lines": 400,
+    "max_bytes": 32768
+  },
+  "providers": {
+    "llama.cpp": {
+      "name": "llama.cpp (local)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8080/v1"
+      }
+    },
+    "openrouter": {
+      "name": "OpenRouter",
+      "package": "@opencode/ai/providers/openrouter",
+      "env": [
+        "OPENROUTER_API_KEY"
+      ],
+      "models": {
+        "anthropic/claude-opus-5.5": {
+          "body": {
+            "provider": {
+              "order": [
+                "anthropic"
+              ],
+              "allow_fallbacks": false
+            }
+          }
+        }
+      }
+    }
+  },
+  "agents": {
+    "build": {
+      "model": "openrouter/anthropic/claude-haiku-5.5#low",
+      "steps": 20,
+      "color": "#cba6f7",
+      "description": "Task execution agent"
+    },
+    "plan": {
+      "model": "openrouter/anthropic/claude-sonnet-5.5#medium",
+      "steps": 20,
+      "color": "#b4befe",
+      "description": "Reasoning/planning agent",
+      "permissions": [
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": ".opencode/plans/*",
+          "effect": "allow"
+        }
+      ]
+    },
+    "explore": {
+      "model": "openrouter/anthropic/claude-haiku-5.5#low"
+    },
+    "title": {
+      "model": "openrouter/anthropic/claude-haiku-5.5#low"
+    },
+    "summary": {
+      "model": "openrouter/anthropic/claude-haiku-5.5#low"
+    },
+    "compaction": {
+      "model": "openrouter/anthropic/claude-haiku-5.5#low"
+    }
+  },
+  "mcp": {
+    "servers": {
+      "bitwarden": {
+        "disabled": true,
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "@bitwarden/mcp-server"
+        ],
+        "environment": {
+          "BW_SESSION": "{env:BW_SESSION}"
+        }
+      },
+      "context7": {
+        "type": "remote",
+        "url": "https://mcp.context7.com/mcp"
+      },
+      "codescene": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "@codescene/codehealth-mcp"
+        ]
+      },
+      "graphicle": {
+        "type": "local",
+        "command": [
+          "graphicle",
+          "mcp"
+        ]
+      },
+      "llama-swap": {
+        "type": "local",
+        "command": [
+          "uvx",
+          "--with",
+          "mcp<2",
+          "mcp-llama-swap"
+        ]
+      },
+      "shellwright": {
+        "command": "npx",
+        "args": [
+          "-y",
+          "@dwmkerr/shellwright"
+        ],
+        "environment": {
+          "TEMP_DIR": "~/.opencode/factory/.staging/shellwright"
+        }
+      },
+      "playwright": {
+        "command": "npx",
+        "args": [
+          "@playwright/mcp@latest",
+          "--output-dir",
+          "~/.opencode/factory/.staging/playwright"
+        ],
+        "environment": {
+          "PLAYWRIGHT_MCP_OUTPUT_DIR": "~/.opencode/factory/.staging/playwright"
+        }
+      }
+    }
+  }
+}

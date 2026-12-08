@@ -1,0 +1,30 @@
+{
+  "name": "opencode-config",
+  "version": "1.0.0",
+  "description": "**opencode-config** is how I use opencode to do agentic development",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+  "devDependencies": {
+    "js-yaml": "^5.5.0",
+    "vitest": "^5.1.0"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "check:models": "node tools/checkModels.mjs",
+    "check:models:strict": "node tools/checkModels.mjs --strict"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/passionateprogrammersguild/opencode-config.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/passionateprogrammersguild/opencode-config/issues"
+  },
+  "homepage": "https://github.com/passionateprogrammersguild/opencode-config#readme"
+}
